@@ -1,6 +1,7 @@
 """Multilingual reranking with raw, model-relative scores."""
 
 import logging
+import math
 from typing import Any, Dict, List, Optional, Tuple
 
 from sentence_transformers import CrossEncoder
@@ -195,8 +196,10 @@ def _http_scores(query: str, passages: List[str], model_name: str) -> List[float
 
     Sends the Jina/Cohere request shape and accepts both response shapes:
     ``{"results": [{"index", "relevance_score"}]}`` and ``[{"index", "score"}]``.
-    The server must return raw logits (``raw_scores`` is requested for TEI):
-    selection compares scores only within one query, like the local path.
+    Selection works on raw logits (score gaps within one query, like the local
+    path). llama-server returns sigmoid probabilities in [0, 1], which are
+    mapped back to logits; set RERANKER_HTTP_SCORES=logit for servers that
+    already return raw scores (TEI honours ``raw_scores``).
     """
     global _http_session
     import httpx
@@ -229,7 +232,16 @@ def _http_scores(query: str, passages: List[str], model_name: str) -> List[float
         index = int(item["index"])
         if 0 <= index < len(passages) and value is not None:
             scores[index] = float(value)
+    if settings.RERANKER_HTTP_SCORES == "probability":
+        scores = [_logit(value) for value in scores]
     return scores
+
+
+def _logit(probability: float) -> float:
+    if probability == float("-inf"):
+        return probability
+    clamped = min(max(probability, 1e-6), 1.0 - 1e-6)
+    return math.log(clamped / (1.0 - clamped))
 
 
 # Singleton instance for global reuse
