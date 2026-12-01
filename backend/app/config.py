@@ -251,6 +251,13 @@ class Settings(BaseSettings):
     # ── LLM (HuggingFace Inference API) ──────────────────
     HF_TOKEN: str = os.getenv("HF_TOKEN", "")  # HuggingFace API token (set in .env)
     LLM_MODEL: str = "qwen3:4b-instruct-2507-q4_K_M"
+    # ollama = ChatOllama (default). openai = any OpenAI-compatible server at
+    # LLM_BASE_URL, e.g. llama.cpp llama-server with speculative decoding
+    # (docs/LLAMA_SERVER.md). num_ctx / keep_alive then belong to the server.
+    LLM_BACKEND: Literal["ollama", "openai"] = "ollama"
+    LLM_BASE_URL: str = "http://localhost:8080/v1"
+    LLM_API_KEY: str = ""
+    LLM_OPENAI_MODEL: str = ""  # served model name; empty = LLM_MODEL
     LLM_CONTEXT_WINDOW: int = 8192
     LLM_MAX_NEW_TOKENS: int = 4096
     LLM_TEMPERATURE: float = 0.3

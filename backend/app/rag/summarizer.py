@@ -63,10 +63,10 @@ def generate_document_summary_from_chunks(
     prompt = f"Resume el siguiente texto en {max_sentences} oraciones:\n\n{text_to_summarise}"
 
     try:
-        from langchain_ollama import ChatOllama
+        from app.rag.llm_client import create_chat_model
         from langchain_core.messages import SystemMessage, HumanMessage
 
-        chat_llm = ChatOllama(
+        chat_llm = create_chat_model(
             model=settings.LLM_MODEL,
             temperature=0.3,
             reasoning=False if settings.LLM_DISABLE_THINKING else None,
@@ -129,10 +129,10 @@ def build_document_memory(
 
     if corpus_text and use_llm:
         try:
-            from langchain_ollama import ChatOllama
+            from app.rag.llm_client import create_chat_model
             from langchain_core.messages import SystemMessage, HumanMessage
 
-            llm = ChatOllama(
+            llm = create_chat_model(
                 model=settings.LLM_MODEL,
                 temperature=0,
                 reasoning=False if settings.LLM_DISABLE_THINKING else None,

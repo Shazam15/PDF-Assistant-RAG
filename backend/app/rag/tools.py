@@ -13,7 +13,7 @@ from typing import Any, Dict, List, Optional, Type
 from ddgs import DDGS
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_core.tools import BaseTool
-from langchain_ollama import ChatOllama
+from app.rag.llm_client import create_chat_model
 from pydantic import BaseModel, Field, create_model
 
 from scipy import stats
@@ -788,7 +788,7 @@ class CodeReviewTool(BaseTool):
         model_to_use = getattr(settings, "CODE_REVIEW_LLM_MODEL", None) or settings.LLM_MODEL
         temperature = getattr(settings, "CODE_REVIEW_TEMPERATURE", 0)
         try:
-            response = ChatOllama(model=model_to_use, temperature=temperature).invoke([
+            response = create_chat_model(model=model_to_use, temperature=temperature).invoke([
                 SystemMessage(content=system),
                 HumanMessage(content=request),
             ])

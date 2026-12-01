@@ -48,7 +48,7 @@ def settings_snapshot(settings) -> Dict[str, Any]:
         "RERANKER_DEVICE", "CORPUS_STORE_BACKEND", "PDF_EXTRACTION_MODE", "TOP_K_RETRIEVAL", "TOP_K_RERANK",
         "RESEARCH_MAX_ROUNDS", "RESEARCH_MAX_FACETS", "RESEARCH_TIMEOUT_SECONDS", "GRAPH_MAX_RELATIONSHIPS",
         "LANGFUSE_ENABLED", "EMBEDDING_BACKEND", "EMBEDDING_OLLAMA_MODEL", "OLLAMA_KEEP_ALIVE",
-        "AGENT_MAX_ITERATIONS", "CPU_THREADS",
+        "AGENT_MAX_ITERATIONS", "CPU_THREADS", "LLM_BACKEND", "LLM_BASE_URL",
     )
     snapshot = {key: getattr(settings, key, None) for key in keys}
     snapshot["OLLAMA_REMOTE"] = bool(getattr(settings, "OLLAMA_BASE_URL", ""))

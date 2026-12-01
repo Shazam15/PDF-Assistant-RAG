@@ -138,10 +138,10 @@ class CustomBM25Retriever(BaseRetriever):
 def build_research_plan(query: str) -> ResearchBrief:
     """Create a constrained, domain-independent retrieval plan for research routes."""
     try:
-        from langchain_ollama import ChatOllama
         from langchain_core.messages import SystemMessage, HumanMessage
+        from app.rag.llm_client import create_chat_model
 
-        llm = ChatOllama(
+        llm = create_chat_model(
             model=settings.LLM_MODEL,
             temperature=0,
             reasoning=False if settings.LLM_DISABLE_THINKING else None,

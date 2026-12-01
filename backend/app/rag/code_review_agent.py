@@ -41,7 +41,7 @@ from typing import Any, Dict, Generator, List, Optional, Tuple
 
 from langchain_classic.agents import create_react_agent, AgentExecutor
 from langchain_core.prompts import PromptTemplate
-from langchain_ollama import ChatOllama
+from app.rag.llm_client import create_chat_model
 
 from app.config import get_settings
 from app.rag.agent import (
@@ -217,7 +217,7 @@ def get_code_review_executor(
     pdf_tool = next((tool for tool in tools if getattr(tool, "name", "") == "pdf_search"), None)
     web_tool = next((tool for tool in tools if getattr(tool, "name", "") == "web_search"), None)
 
-    chat_llm = ChatOllama(
+    chat_llm = create_chat_model(
         model=settings.LLM_MODEL,
         temperature=settings.LLM_TEMPERATURE,
         reasoning=False if settings.LLM_DISABLE_THINKING else None,

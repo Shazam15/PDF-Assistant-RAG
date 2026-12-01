@@ -15,7 +15,7 @@ from langchain_classic.agents.output_parsers import ReActSingleInputOutputParser
 from langchain_core.agents import AgentAction, AgentFinish
 from langchain_core.exceptions import OutputParserException
 from langchain_core.prompts import PromptTemplate
-from langchain_ollama import ChatOllama
+from app.rag.llm_client import create_chat_model, llm_usage
 
 from app.config import get_settings
 from pydantic import BaseModel, Field
@@ -160,8 +160,8 @@ class GroundedReActOutputParser(ReActSingleInputOutputParser):
 
 
 def get_llm_client(hf_token: Optional[str] = None, max_tokens: Optional[int] = None):
-    """Create an Ollama client (hf_token ignored, kept for compatibility)."""
-    return ChatOllama(
+    """Create the configured chat client (hf_token ignored, kept for compatibility)."""
+    return create_chat_model(
         model=settings.LLM_MODEL,
         temperature=0,
         reasoning=False if settings.LLM_DISABLE_THINKING else None,
@@ -264,7 +264,7 @@ def get_agent_executor(
     pdf_tool = next((tool for tool in tools if getattr(tool, "name", "") == "pdf_search"), None)
     web_tool = next((tool for tool in tools if getattr(tool, "name", "") == "web_search"), None)
 
-    chat_llm = ChatOllama(
+    chat_llm = create_chat_model(
         model=settings.LLM_MODEL,
         temperature=settings.LLM_TEMPERATURE,
         reasoning=False if settings.LLM_DISABLE_THINKING else None,
@@ -1903,16 +1903,16 @@ def _generate_partial_answer_from_agent_sources(
             )
         try:
             response = chat_llm.invoke([HumanMessage(content=attempt_prompt)])
-            metadata = getattr(response, "response_metadata", {}) or {}
+            usage = llm_usage(response)
             logger.info(
                 "Grounded synthesis attempt=%d prompt_chars=%d budget_chars=%d "
-                "prompt_eval_count=%s eval_count=%s done_reason=%s",
+                "prompt_tokens=%s completion_tokens=%s finish_reason=%s",
                 attempt + 1,
                 len(attempt_prompt),
                 prompt_budget,
-                metadata.get("prompt_eval_count"),
-                metadata.get("eval_count"),
-                metadata.get("done_reason"),
+                usage["prompt_tokens"],
+                usage["completion_tokens"],
+                usage["finish_reason"],
             )
             answer = parse_agent_output(response.content)
         except Exception as exc:

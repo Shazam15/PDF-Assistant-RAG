@@ -46,6 +46,7 @@ langchain-classic
 langchain-community
 langchain-huggingface
 langchain-ollama
+langchain-openai
 langchain-text-splitters
 langsmith
 langgraph

@@ -61,7 +61,7 @@ def test_code_review_tool_run(monkeypatch):
             assert any("Eres un revisor senior de código" in m.content for m in messages)
             return MockResponse("Revisión de código simulada.")
 
-    monkeypatch.setattr(tools, "ChatOllama", MockChatOllama)
+    monkeypatch.setattr("langchain_ollama.ChatOllama", MockChatOllama)
 
     tool = CodeReviewTool()
     result = tool.run(
@@ -89,7 +89,7 @@ def test_code_review_tool_run_with_file_path(monkeypatch, tmp_path):
             assert any("def multiply" in m.content for m in messages)
             return MockResponse("Revisión exitosa de archivo.")
 
-    monkeypatch.setattr(tools, "ChatOllama", MockChatOllama)
+    monkeypatch.setattr("langchain_ollama.ChatOllama", MockChatOllama)
 
     test_file = tmp_path / "sample.py"
     test_file.write_text("def multiply(x, y):\n    return x * y\n", encoding="utf-8")

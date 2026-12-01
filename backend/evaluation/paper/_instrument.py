@@ -236,7 +236,20 @@ def install() -> None:
 
     # ── Ollama token accounting ──────────────────────────────────────
     class TokenHandler(BaseCallbackHandler):
+        # Wall time per call: an OpenAI-compatible server (LLM_BACKEND=openai)
+        # reports token counts but not Ollama's per-phase durations.
+        def __init__(self):
+            self._started = {}
+
+        def on_chat_model_start(self, serialized, messages, *, run_id=None, **kwargs):
+            self._started[run_id] = time.perf_counter()
+
+        def on_llm_start(self, serialized, prompts, *, run_id=None, **kwargs):
+            self._started[run_id] = time.perf_counter()
+
         def on_llm_end(self, response, **kwargs):
+            started = self._started.pop(kwargs.get("run_id"), None)
+            wall = round(time.perf_counter() - started, 3) if started is not None else None
             for generations in response.generations or []:
                 for generation in generations:
                     info = dict(getattr(generation, "generation_info", None) or {})
@@ -255,8 +268,8 @@ def install() -> None:
                         "prompt_eval_seconds": seconds("prompt_eval_duration"),
                         "eval_seconds": seconds("eval_duration"),
                         "load_seconds": seconds("load_duration"),
-                        "total_seconds": seconds("total_duration"),
-                        "done_reason": info.get("done_reason"),
+                        "total_seconds": seconds("total_duration") or wall,
+                        "done_reason": info.get("done_reason") or info.get("finish_reason"),
                     })
 
     handler = TokenHandler()
@@ -271,6 +284,20 @@ def install() -> None:
     # experimental: agent.py imports the class, retriever.py imports it lazily.
     # PC branch: every client is built in app.rag.llm_client.
     langchain_ollama.ChatOllama = CountingChatOllama
+    try:  # LLM_BACKEND=openai: app.rag.llm_client resolves ChatOpenAI at call time.
+        import langchain_openai
+
+        base_openai = langchain_openai.ChatOpenAI
+
+        class CountingChatOpenAI(base_openai):
+            def __init__(self, **kwargs):
+                callbacks = list(kwargs.pop("callbacks", None) or [])
+                callbacks.append(handler)
+                super().__init__(callbacks=callbacks, **kwargs)
+
+        langchain_openai.ChatOpenAI = CountingChatOpenAI
+    except ImportError:
+        pass
     if hasattr(agent, "ChatOllama"):
         agent.ChatOllama = CountingChatOllama
     try:
