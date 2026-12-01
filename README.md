@@ -460,6 +460,7 @@ El worker debe recibir la misma configuración de base de datos, modelos, almace
 | `CPU_THREADS` | `4` | `0` | Cero permite selección automática. |
 | `PDF_EXTRACTION_MODE` | `fast` | `auto` | Usa PyMuPDF, selección adaptativa o Docling con `quality`. |
 | `LLM_REQUEST_TIMEOUT_SECONDS` | `900` | `900` | Límite de una llamada individual al LLM. |
+| `LLM_KEEP_ALIVE` | vacío | vacío | `keep_alive` de Ollama en la ingesta (resumen y memoria del documento). Vacío = valor del servidor, así el modelo del chat sigue cargado tras subir un PDF; `0` lo descarga al terminar. |
 | `RESEARCH_TIMEOUT_SECONDS` | `1800` | `1800` | Presupuesto total de investigación. |
 | `RESEARCH_SYNTHESIS_RESERVE_SECONDS` | `600` | `600` | Tiempo reservado para redactar y verificar la respuesta final. |
 | `RESEARCH_MAX_ROUNDS` | `2` | `2` | Rondas correctivas máximas. |

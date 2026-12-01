@@ -29,6 +29,19 @@ class DocumentMemoryDraft(BaseModel):
         return values[:24]
 
 
+def _keep_alive_kwargs() -> Dict[str, Any]:
+    """keep_alive for ingestion LLM calls; omitted means the server default.
+
+    Ingestion used to force ``keep_alive=0``, which unloaded the chat model
+    (same ``LLM_MODEL``) after every upload, so the next question paid a full
+    model reload.
+    """
+    value = str(getattr(settings, "LLM_KEEP_ALIVE", "") or "").strip()
+    if not value:
+        return {}
+    return {"keep_alive": int(value) if value.lstrip("-").isdigit() else value}
+
+
 def _extractive_summary(text: str, max_sentences: int) -> str | None:
     sentences = []
     for sentence in text.replace("\n", " ").split("."):
@@ -71,7 +84,7 @@ def generate_document_summary_from_chunks(
             temperature=0.3,
             reasoning=False if settings.LLM_DISABLE_THINKING else None,
             num_predict=settings.SUMMARY_MAX_TOKENS,
-            keep_alive=0,
+            **_keep_alive_kwargs(),
             )
         response = chat_llm.invoke([
             SystemMessage(content="Eres un asistente útil y conciso que resume documentos de manera clara y precisa."),
@@ -137,7 +150,7 @@ def build_document_memory(
                 temperature=0,
                 reasoning=False if settings.LLM_DISABLE_THINKING else None,
                 num_predict=min(1200, settings.LLM_MAX_NEW_TOKENS),
-                keep_alive=0,
+                **_keep_alive_kwargs(),
             )
             structured = llm.with_structured_output(DocumentMemoryDraft, method="json_mode")
             no_think = "/no_think\n" if settings.LLM_DISABLE_THINKING else ""

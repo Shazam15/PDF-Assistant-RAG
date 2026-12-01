@@ -266,6 +266,11 @@ class Settings(BaseSettings):
     RESEARCH_MIN_EVIDENCE_PER_FACET: int = 1
     RESEARCH_PIPELINE_VERSION: str = "evidence-agent-v2"
     SUMMARY_MAX_TOKENS: int = 512
+    # Ollama keep_alive for ingestion-time LLM calls (summary, document memory).
+    # Empty = server default (OLLAMA_KEEP_ALIVE, 5m if unset), so the chat model
+    # stays loaded after an upload. Use "0" to unload it right after ingestion
+    # when memory is tighter than the reload cost (e.g. a different summary model).
+    LLM_KEEP_ALIVE: str = ""
     # Code Review mode: an outer Perceive-Reason-Act round loop wrapping its own ReAct
     # executor (see app/rag/code_review_agent.py). Decoupled from AGENT_MAX_ITERATIONS on
     # purpose, so tuning one loop's budget can never silently change the other's.
