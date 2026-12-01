@@ -330,6 +330,15 @@ class Settings(BaseSettings):
     # True: the coverage audit filters the evidence passed to synthesis (paper
     # behaviour). False: it only decides whether to run a corrective round.
     RESEARCH_AUDIT_FILTER: bool = True
+    # Numeric check of the evidence review. False = paper behaviour: a lexical
+    # token that reads "2016 con" as "2016con" and flags correct claims (35/50
+    # first drafts in the paper runs), forcing a rewrite. True = compare
+    # normalised values, the same criterion the claim mediation uses.
+    EVIDENCE_NUMBER_NORMALIZATION: bool = False
+    # Synthesis attempts on simple_rag / scoped_rag before mediation or pruning
+    # (paper: 2). In the paper runs the rewrite came back clean in 4/50 cases
+    # yet doubled the LLM time; 1 goes straight to mediation/pruning.
+    DIRECT_RAG_MAX_ATTEMPTS: int = Field(default=2, ge=1, le=2)
     # ── Vision / Image captioning ─────────────────────
     VISION_PROVIDER: str | None = None  # e.g. 'openai'
     VISION_MODEL: str | None = None

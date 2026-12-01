@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from app.rag.retriever import ResearchBrief, ResearchPlan, build_research_plan, retrieve
 from app.rag.research_agent import ResearchDependencies, run_research_agent, stream_research_agent
 from app.rag.graph_retriever import get_entity_context
-from app.rag.mediation import mediate_claims, rescuable_draft
+from app.rag.mediation import mediate_claims, normalized_numbers, rescuable_draft
 from app.rag.prompts import AGENT_SYSTEM_PROMPT, RAG_PROMPT_TEMPLATE
 from app.rag.scholarly import doi_url, normalize_doi
 from app.exceptions import ExternalServiceException
@@ -1185,7 +1185,13 @@ def _claim_support_issue(
     verify_entailment: bool,
     nli_stats: Optional[List[Dict[str, float]]] = None,
 ) -> Optional[str]:
-    unsupported_numbers = _numeric_tokens(claim) - _numeric_tokens(premise)
+    if settings.EVIDENCE_NUMBER_NORMALIZATION:
+        premise_values: set[str] = set().union(*normalized_numbers(premise))
+        unsupported_numbers = {
+            min(readings) for readings in normalized_numbers(claim) if not readings & premise_values
+        }
+    else:
+        unsupported_numbers = _numeric_tokens(claim) - _numeric_tokens(premise)
     if unsupported_numbers:
         return "valores no presentes en la evidencia: " + ", ".join(sorted(unsupported_numbers))
     if not verify_entailment:
@@ -1668,7 +1674,7 @@ def _generate_grounded_selected_document_answer(
     best_answer = ""
     last_draft = ""
 
-    for attempt in range(2):
+    for attempt in range(_direct_rag_attempts()):
         attempt_prompt = prompt
         if attempt:
             attempt_prompt += (
@@ -2020,6 +2026,10 @@ def _validate_or_regenerate_agent_answer(
     )
 
 
+def _direct_rag_attempts() -> int:
+    return max(1, min(2, int(getattr(settings, "DIRECT_RAG_MAX_ATTEMPTS", 2) or 2)))
+
+
 def _generate_direct_document_answer(
     question: str,
     user_id: str,
@@ -2067,7 +2077,7 @@ def _generate_direct_document_answer(
     revision_issues: List[str] = []
     best_answer = ""
     last_draft = ""
-    for attempt in range(2):
+    for attempt in range(_direct_rag_attempts()):
         attempt_prompt = prompt
         if attempt:
             attempt_prompt += (
