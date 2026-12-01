@@ -203,6 +203,11 @@ class Settings(BaseSettings):
     NLI_MODEL: str = "MoritzLaurer/multilingual-MiniLMv2-L6-mnli-xnli"
     NLI_ENTAILMENT_THRESHOLD: float = 0.65
     NLI_VERIFIER_VERSION: str = "multilingual-nli-v1"
+    # True: research draft, claim audit and repair start with the same evidence
+    # block, so Ollama/llama.cpp reuse its KV cache instead of re-reading ~2-3k
+    # prompt tokens per call (large on CPU/Metal prefill). Off by default so the
+    # paper's prompt layout stays the default.
+    RESEARCH_SHARED_EVIDENCE_PREFIX: bool = False
     # ── Vision / Image captioning ─────────────────────
     VISION_PROVIDER: str | None = None  # e.g. 'openai'
     VISION_MODEL: str | None = None

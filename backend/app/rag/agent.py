@@ -7,6 +7,8 @@ import json
 import math
 import os
 import re
+import threading
+from collections import OrderedDict
 from dataclasses import dataclass
 from typing import List, Dict, Any, Optional, Generator, Literal
 
@@ -1413,6 +1415,7 @@ def _build_partial_agent_answer_prompt(
     context: str,
     chat_history: Optional[List[Dict[str, str]]] = None,
     draft_answer: Optional[str] = None,
+    evidence_first: bool = False,
 ) -> str:
     history = _format_chat_history(chat_history, max_chars=2500) if chat_history else ""
     response_kind = "final"
@@ -1420,16 +1423,21 @@ def _build_partial_agent_answer_prompt(
         "La fase de investigación recuperó evidencia documental. Realiza una síntesis nueva e independiente; "
         "no reutilices conclusiones preliminares del planificador."
     )
+    if evidence_first:
+        # Same instructions, evidence moved to the front so the prompt shares a
+        # cacheable prefix with the claim audit and the repair (see
+        # _shared_evidence_prefix).
+        evidence_section = ""
+        where = "arriba"
+    else:
+        evidence_section = f"## Evidencia recuperada\n\n{context}\n\n"
+        where = "abajo"
     prompt = f"""{history}
 
 {task_description}
-Redacta ahora la mejor respuesta académica {response_kind} usando ÚNICAMENTE la evidencia recuperada abajo.
+Redacta ahora la mejor respuesta académica {response_kind} usando ÚNICAMENTE la evidencia recuperada {where}.
 
-## Evidencia recuperada
-
-{context}
-
-## Pregunta original
+{evidence_section}## Pregunta original
 
 {question}
 
@@ -1453,7 +1461,68 @@ Redacta ahora la mejor respuesta académica {response_kind} usando ÚNICAMENTE l
 
 ## Respuesta {response_kind}
 """
+    if evidence_first:
+        return _shared_evidence_prefix(context) + prompt.strip()
     return prompt.strip()
+
+
+# ── Shared evidence prefix (research draft / claim audit / repair) ───────
+#
+# With RESEARCH_SHARED_EVIDENCE_PREFIX the three research calls that read the
+# same evidence open with a byte-identical evidence block and carry their own
+# instructions after it. The inference server then reuses the KV cache of that
+# block across calls (one slot is enough because every call shares it), so only
+# the stage-specific tail is prefilled again.
+
+_SHARED_EVIDENCE_REPAIR_RESERVE = 5200  # chars kept free after the block for the repair tail
+_shared_evidence_blocks: "OrderedDict[tuple, str]" = OrderedDict()
+_shared_evidence_lock = threading.Lock()
+
+
+def _shared_evidence_prefix(context: str) -> str:
+    return f"## Evidencia recuperada\n\n{context}\n\n"
+
+
+def _evidence_cache_key(evidence: List[Dict[str, Any]]) -> tuple:
+    return tuple(
+        (
+            str(item.get("source_id") or ""),
+            str(item.get("chunk_id") or item.get("id") or item.get("filename") or ""),
+            len(str(item.get("context_text") or item.get("text") or item.get("snippet") or "")),
+        )
+        for item in evidence
+    )
+
+
+def _shared_evidence_block(
+    evidence: List[Dict[str, Any]],
+    max_context_chars: Optional[int] = None,
+    refresh: bool = False,
+) -> str:
+    """Evidence block reused verbatim by draft, audit and repair for one evidence set.
+
+    The draft computes it (``refresh=True``) with its own budget; the audit and
+    the repair read the same string back. Without a stored block (e.g. a repair
+    in a new process) it is rebuilt with the default budget.
+    """
+    key = _evidence_cache_key(evidence)
+    if not refresh:
+        with _shared_evidence_lock:
+            cached = _shared_evidence_blocks.get(key)
+            if cached is not None:
+                _shared_evidence_blocks.move_to_end(key)
+                return cached
+    if max_context_chars is None:
+        max_context_chars = (
+            _llm_prompt_char_budget(settings.AGENT_SYNTHESIS_MAX_TOKENS) - _SHARED_EVIDENCE_REPAIR_RESERVE
+        )
+    block = _build_agent_source_context(evidence, max_context_chars=max_context_chars)
+    with _shared_evidence_lock:
+        _shared_evidence_blocks[key] = block
+        _shared_evidence_blocks.move_to_end(key)
+        while len(_shared_evidence_blocks) > 16:
+            _shared_evidence_blocks.popitem(last=False)
+    return block
 
 
 def _generate_partial_answer_from_agent_sources(
@@ -1505,10 +1574,18 @@ def _generate_partial_answer_from_agent_sources(
         question, "", chat_history
     ) + outline_suffix
     evidence_budget = max(1200, prompt_budget - len(prompt_without_evidence) - 1200)
-    context = _build_agent_source_context(raw_sources, max_context_chars=evidence_budget)
+    shared_prefix = settings.RESEARCH_SHARED_EVIDENCE_PREFIX
+    if shared_prefix:
+        # Leave room for the repair tail too, so the repair can reuse this block.
+        evidence_budget = max(1200, min(evidence_budget, prompt_budget - _SHARED_EVIDENCE_REPAIR_RESERVE))
+        context = _shared_evidence_block(raw_sources, max_context_chars=evidence_budget, refresh=True)
+    else:
+        context = _build_agent_source_context(raw_sources, max_context_chars=evidence_budget)
     if not context:
         return "Los documentos recuperados no contienen texto utilizable para elaborar una respuesta verificable."
-    prompt = _build_partial_agent_answer_prompt(question, context, chat_history) + outline_suffix
+    prompt = _build_partial_agent_answer_prompt(
+        question, context, chat_history, evidence_first=shared_prefix
+    ) + outline_suffix
     required_documents = 1 if sources else 0
 
     revision_issues: List[str] = []
@@ -1852,20 +1929,29 @@ def _semantic_claim_issues(
         from langchain_core.messages import SystemMessage, HumanMessage
 
         audit_prompt_budget = _llm_prompt_char_budget(900)
-        context = _build_agent_source_context(
-            evidence,
-            max_context_chars=max(2400, audit_prompt_budget - len(answer) - 1600),
+        instruction = _structured_system_prompt(
+            "Audit claim-to-evidence fidelity. A direct claim must be entailed by its cited excerpt. A bounded "
+            "cross-source inference is acceptable only when explicitly labeled as an inference and all premises "
+            "are cited. Copy problematic answer sentences exactly. Do not criticize style or missing topics.",
+            schema=_ClaimAudit,
         )
+        messages = None
+        if settings.RESEARCH_SHARED_EVIDENCE_PREFIX:
+            shared = _shared_evidence_prefix(_shared_evidence_block(evidence))
+            prompt = f"{shared}## Auditoría\n\n{instruction}\n\nANSWER\n{answer}"
+            if len(prompt) <= audit_prompt_budget:
+                messages = [HumanMessage(content=prompt)]
+        if messages is None:
+            context = _build_agent_source_context(
+                evidence,
+                max_context_chars=max(2400, audit_prompt_budget - len(answer) - 1600),
+            )
+            messages = [
+                SystemMessage(content=instruction),
+                HumanMessage(content=f"EVIDENCE\n{context}\n\nANSWER\n{answer}"),
+            ]
         judge = get_llm_client(max_tokens=900).with_structured_output(_ClaimAudit, method="json_schema")
-        audit = judge.invoke([
-            SystemMessage(content=_structured_system_prompt(
-                "Audit claim-to-evidence fidelity. A direct claim must be entailed by its cited excerpt. A bounded "
-                "cross-source inference is acceptable only when explicitly labeled as an inference and all premises "
-                "are cited. Copy problematic answer sentences exactly. Do not criticize style or missing topics.",
-                schema=_ClaimAudit,
-            )),
-            HumanMessage(content=f"EVIDENCE\n{context}\n\nANSWER\n{answer}"),
-        ])
+        audit = judge.invoke(messages)
         if not isinstance(audit, _ClaimAudit):
             raise ValueError("claim judge returned an invalid schema")
         if audit.unsupported_claims:
@@ -1892,6 +1978,20 @@ def _repair_research_answer(
 
     previous_answer = answer[:3500]
     prompt_budget = _llm_prompt_char_budget(settings.AGENT_SYNTHESIS_MAX_TOKENS)
+    if settings.RESEARCH_SHARED_EVIDENCE_PREFIX:
+        prompt = _shared_prefix_repair_prompt(question, evidence, answer, issues, prompt_budget)
+        if prompt:
+            try:
+                response = get_llm_client(max_tokens=settings.AGENT_SYNTHESIS_MAX_TOKENS).invoke(
+                    [HumanMessage(content=prompt)]
+                )
+                repaired = _validate_answer_citations(parse_agent_output(response.content), sources)
+                if repaired != INSUFFICIENT_EVIDENCE_MESSAGE:
+                    return repaired
+            except Exception as exc:
+                logger.warning("Research answer repair failed: %s", exc)
+            pruned = _prune_unsupported_claims(answer, sources, evidence, verify_entailment=False)
+            return pruned or answer
     fixed_prompt = _build_partial_agent_answer_prompt(question, "", chat_history)
     repair_suffix = (
         "\n\n## Reparación localizada\n"
@@ -1914,6 +2014,31 @@ def _repair_research_answer(
         logger.warning("Research answer repair failed: %s", exc)
     pruned = _prune_unsupported_claims(answer, sources, evidence, verify_entailment=False)
     return pruned or answer
+
+
+def _shared_prefix_repair_prompt(
+    question: str,
+    evidence: List[Dict[str, Any]],
+    answer: str,
+    issues: List[str],
+    prompt_budget: int,
+) -> Optional[str]:
+    """Repair prompt that opens with the draft's evidence block; None if it does not fit."""
+    head = (
+        _shared_evidence_prefix(_shared_evidence_block(evidence))
+        + f"## Pregunta original\n\n{question}\n\n"
+        "## Reparación localizada\n"
+        f"Problemas comprobados: {'; '.join(issues[:8])}.\n"
+        "Corrige únicamente esos problemas, conserva las partes respaldadas y elimina o limita las afirmaciones "
+        "que no puedan justificarse. Responde en español académico, usa solo la evidencia de arriba, coloca cada "
+        "[D#] inmediatamente después de la afirmación que respalda, no inventes valores y no menciones esta "
+        "auditoría. Devuelve la respuesta final completa.\n\n"
+        "## Respuesta anterior\n"
+    )
+    room = prompt_budget - len(head)
+    if room < 1500:
+        return None
+    return head + answer[: min(3500, room)]
 
 
 def _research_dependencies(
