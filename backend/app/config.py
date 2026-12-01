@@ -206,6 +206,9 @@ class Settings(BaseSettings):
     RERANKER_URL: str = "http://localhost:8081/v1/rerank"
     RERANKER_HTTP_MODEL: str = ""
     RERANKER_HTTP_TIMEOUT_SECONDS: int = 60
+    # Scale of the remote scores: probability (llama-server, Jina-style APIs;
+    # converted back to logits) or logit (TEI with raw_scores).
+    RERANKER_HTTP_SCORES: Literal["probability", "logit"] = "probability"
     RERANK_RELEVANCE_THRESHOLD: float = 0.5
     RERANK_SCORE_MARGIN: float = 0.15
     RETRIEVAL_PLANNER_MAX_TOKENS: int = 256

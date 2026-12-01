@@ -93,6 +93,7 @@ def test_fp16_is_opt_in(monkeypatch):
 def test_http_backend_accepts_jina_and_tei_shapes(monkeypatch, payload):
     settings = reranker_module.get_settings()
     monkeypatch.setattr(settings, "RERANKER_BACKEND", "http")
+    monkeypatch.setattr(settings, "RERANKER_HTTP_SCORES", "logit")
     sent = {}
 
     def handler(request):
@@ -108,3 +109,20 @@ def test_http_backend_accepts_jina_and_tei_shapes(monkeypatch, payload):
 
     assert [doc["text"] for doc in ranked] == ["second", "first"]
     assert sent["query"] == "q" and sent["documents"] == ["first", "second"] and sent["raw_scores"] is True
+
+
+def test_http_probabilities_are_mapped_back_to_logits(monkeypatch):
+    settings = reranker_module.get_settings()
+    monkeypatch.setattr(settings, "RERANKER_BACKEND", "http")
+    monkeypatch.setattr(settings, "RERANKER_HTTP_SCORES", "probability")
+    payload = {"results": [{"index": 0, "relevance_score": 0.5}, {"index": 1, "relevance_score": 0.880797}]}
+    monkeypatch.setattr(
+        reranker_module, "_http_session",
+        httpx.Client(transport=httpx.MockTransport(lambda request: httpx.Response(200, json=payload))),
+    )
+
+    ranked = Reranker(model_name="test").rerank("q", [{"text": "a"}, {"text": "b"}], top_k=2)
+
+    assert ranked[0]["text"] == "b"
+    assert ranked[0]["rerank_score"] == pytest.approx(2.0, abs=1e-4)
+    assert ranked[1]["rerank_score"] == pytest.approx(0.0, abs=1e-6)
