@@ -456,6 +456,10 @@ El worker debe recibir la misma configuración de base de datos, modelos, almace
 | `CORPUS_STORE_BACKEND` | `local` | `postgres` | Índices locales o pgvector/tsvector. |
 | `EMBEDDING_DEVICE` | `mps` | `cpu` | Dispositivo para embeddings. MPS cae a CPU si no está disponible. |
 | `RERANKER_DEVICE` | `cpu` | `cuda` | Dispositivo para reranking. |
+| `RERANKER_DTYPE` | `float32` | `float32` | Precisión del reranker local. `float16` (o `auto`, fp16 solo en CUDA) usa los tensor cores de la T4. |
+| `RERANKER_BACKEND` | `local` | `local` | `http` delega el reranking a un endpoint `/rerank` (llama.cpp `llama-server --reranking`, TEI o Infinity), p. ej. en el servidor con GPU cuando el cliente ATLAS no tiene. Debe devolver puntuaciones crudas (logits). |
+| `RERANKER_URL` | `http://localhost:8081/v1/rerank` | — | Endpoint del backend `http`; `RERANKER_HTTP_MODEL` fija el nombre de modelo que espera el servidor. |
+| `RERANK_BATCH_SIZE` | `32` | `32` | Pares por lote; todas las facetas de una consulta se puntúan en una sola pasada. |
 | `EMBEDDING_BATCH_SIZE` | `4` | `64` | Tamaño de lote de embeddings. |
 | `CPU_THREADS` | `4` | `0` | Cero permite selección automática. |
 | `PDF_EXTRACTION_MODE` | `fast` | `auto` | Usa PyMuPDF, selección adaptativa o Docling con `quality`. |

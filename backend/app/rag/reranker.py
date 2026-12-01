@@ -1,7 +1,7 @@
 """Multilingual reranking with raw, model-relative scores."""
 
 import logging
-from typing import List, Dict, Any, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from sentence_transformers import CrossEncoder
 import torch
@@ -78,6 +78,9 @@ class Reranker:
                 "max_length": self._safe_max_length(self.model_name, get_settings().RERANK_MAX_LENGTH),
                 "device": device,
             }
+            dtype = _resolve_dtype(get_settings().RERANKER_DTYPE, device)
+            if dtype is not None:
+                kwargs["model_kwargs"] = {"torch_dtype": dtype}
             if "qwen3-reranker" in self.model_name.lower():
                 kwargs.update({
                     "prompts": {
@@ -91,6 +94,48 @@ class Reranker:
             self._model = CrossEncoder(self.model_name, **kwargs)
             logger.info("Reranker loaded successfully")
         return self._model
+
+    @staticmethod
+    def _passage(document: Dict[str, Any], text_key: str) -> str:
+        # Repeat neutral document/section context for the cross-encoder while
+        # retaining the literal child text separately for citation checks.
+        labels = [document.get("filename"), document.get("section") or document.get("section_title")]
+        return "\n".join([str(label) for label in labels if label] + [str(document[text_key])])
+
+    def _score(self, requests: List[Tuple[str, List[str]]]) -> List[List[float]]:
+        """Raw, query-relative scores for several (query, passages) requests.
+
+        Local models score every pair in one ``predict`` call, so the facets of a
+        research question share batches instead of paying one call each.
+        """
+        settings = get_settings()
+        if settings.RERANKER_BACKEND == "http":
+            return [_http_scores(query, passages, self.model_name) for query, passages in requests]
+        pairs = [(query, passage) for query, passages in requests for passage in passages]
+        if not pairs:
+            return [[] for _ in requests]
+        # Request raw logits explicitly. CrossEncoder otherwise applies its own
+        # sigmoid for single-label models, which would calibrate the score twice.
+        flat = list(self._load_model().predict(
+            pairs, activation_fn=nn.Identity(), batch_size=settings.RERANK_BATCH_SIZE
+        ))
+        scores, offset = [], 0
+        for _, passages in requests:
+            scores.append([float(value) for value in flat[offset:offset + len(passages)]])
+            offset += len(passages)
+        return scores
+
+    @staticmethod
+    def _rank(scores: List[float], documents: List[Dict[str, Any]], top_k: int) -> List[Dict[str, Any]]:
+        # Raw logits are only comparable inside this query. They are deliberately
+        # not converted to probabilities or compared with a global threshold.
+        scored = sorted(zip(scores, range(len(documents)), documents), key=lambda x: x[0], reverse=True)
+        reranked = [doc for _, _, doc in scored[:top_k]]
+        for rank, (score, _, doc) in enumerate(scored[:top_k], 1):
+            doc["rerank_score"] = float(score)
+            doc["rerank_rank"] = rank
+            doc["relevance_score"] = 1.0 / rank
+        return reranked
 
     # Reranking method that takes a query and a list of documents, and returns them sorted by relevance
     def rerank(
@@ -114,40 +159,77 @@ class Reranker:
         """
         if not documents:
             return []
+        return self.rerank_many([(query, documents, top_k)], text_key=text_key)[0]
 
-        model = self._load_model()
+    def rerank_many(
+        self,
+        requests: List[Tuple[str, List[Dict[str, Any]], int]],
+        text_key: str = "text",
+    ) -> List[List[Dict[str, Any]]]:
+        """Rerank several (query, documents, top_k) requests with shared batches."""
+        passages = [(query, [self._passage(doc, text_key) for doc in documents]) for query, documents, _ in requests]
+        scores = self._score(passages)
+        return [
+            self._rank(request_scores, documents, top_k) if documents else []
+            for request_scores, (_, documents, top_k) in zip(scores, requests)
+        ]
 
-        # Repeat neutral document/section context for the cross-encoder while
-        # retaining the literal child text separately for citation checks.
-        pairs = []
-        for document in documents:
-            labels = [document.get("filename"), document.get("section") or document.get("section_title")]
-            passage = "\n".join(
-                [str(label) for label in labels if label] + [str(document[text_key])]
-            )
-            pairs.append((query, passage))
 
-        # Request raw logits explicitly. CrossEncoder otherwise applies its own
-        # sigmoid for single-label models, which would calibrate the score twice.
-        scores = model.predict(pairs, activation_fn=nn.Identity())
+def _resolve_dtype(name: str, device: str):
+    """torch dtype for the reranker weights; None keeps the model default (float32)."""
+    name = str(name or "float32").lower()
+    if name == "auto":
+        return torch.float16 if str(device).startswith("cuda") else None
+    if name in {"float16", "fp16", "half"}:
+        return torch.float16
+    if name in {"bfloat16", "bf16"}:
+        return torch.bfloat16
+    return None
 
-        # Raw logits are only comparable inside this query. They are deliberately
-        # not converted to probabilities or compared with a global threshold.
-        scored = list(zip(scores, documents))
-        scored.sort(key=lambda x: x[0], reverse=True)
 
-        # Return top_k documents
-        reranked = [doc for _, doc in scored[:top_k]]
+_http_session = None
 
-        # Attach rerank_score to each returned document
-        for rank, (score, doc) in enumerate(scored, 1):
-            if doc in reranked:
-                logit = float(score)
-                doc["rerank_score"] = logit
-                doc["rerank_rank"] = rank
-                doc["relevance_score"] = 1.0 / rank
 
-        return reranked
+def _http_scores(query: str, passages: List[str], model_name: str) -> List[float]:
+    """Raw scores from a remote /rerank endpoint (llama.cpp server, TEI or Infinity).
+
+    Sends the Jina/Cohere request shape and accepts both response shapes:
+    ``{"results": [{"index", "relevance_score"}]}`` and ``[{"index", "score"}]``.
+    The server must return raw logits (``raw_scores`` is requested for TEI):
+    selection compares scores only within one query, like the local path.
+    """
+    global _http_session
+    import httpx
+
+    settings = get_settings()
+    if not passages:
+        return []
+    if _http_session is None:
+        _http_session = httpx.Client()
+    response = _http_session.post(
+        settings.RERANKER_URL,
+        json={
+            "model": settings.RERANKER_HTTP_MODEL or model_name,
+            "query": query,
+            "documents": passages,
+            "texts": passages,
+            "top_n": len(passages),
+            "raw_scores": True,
+            "return_documents": False,
+            "return_text": False,
+        },
+        timeout=settings.RERANKER_HTTP_TIMEOUT_SECONDS,
+    )
+    response.raise_for_status()
+    payload = response.json()
+    results = payload.get("results", payload) if isinstance(payload, dict) else payload
+    scores = [float("-inf")] * len(passages)
+    for item in results:
+        value = item.get("relevance_score", item.get("score"))
+        index = int(item["index"])
+        if 0 <= index < len(passages) and value is not None:
+            scores[index] = float(value)
+    return scores
 
 
 # Singleton instance for global reuse
