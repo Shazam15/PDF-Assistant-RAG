@@ -126,13 +126,18 @@ def summarize(label: str, qids: set, conditions: set) -> Dict[str, Dict[str, Any
         prompt = _sum(call.get("prompt_tokens") for call in calls)
         eval_s = _sum(call.get("eval_seconds") for call in calls)
         prompt_s = _sum(call.get("prompt_eval_seconds") for call in calls)
+        # OpenAI-compatible backends (LLM_BACKEND=openai) only report wall time per call.
+        wall_s = _sum(
+            call.get("total_seconds") for call in calls
+            if call.get("eval_seconds") is None and call.get("prompt_eval_seconds") is None
+        )
         out[condition] = {
             "n": len(runs),
             "median": statistics.median(latencies),
             "p95": _percentile(latencies, 0.95),
             "llm_calls": statistics.mean(len(row.get("llm_calls") or []) for row in runs),
             "single_call": sum(1 for row in runs if len(row.get("llm_calls") or []) == 1) / len(runs),
-            "llm_seconds": (eval_s + prompt_s) / len(runs),
+            "llm_seconds": (eval_s + prompt_s + wall_s) / len(runs),
             "retrieval_seconds": statistics.mean(row.get("retrieval_seconds") or 0 for row in runs),
             "completion_tokens": completion / len(runs),
             "decode_tps": completion / eval_s if eval_s else None,
