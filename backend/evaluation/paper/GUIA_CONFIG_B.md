@@ -34,6 +34,9 @@ Etiquetas: `B-t4` y `B-t4-4b`. Todo se ejecuta **de una en una** (B y B′ compa
    | `OLLAMA_NUM_PARALLEL` | `1` | Una petición a la vez, latencias comparables |
    | `OLLAMA_MAX_LOADED_MODELS` | `2` | Generador + modelo de embeddings a la vez |
 
+   Para las corridas del artículo **no** definas `OLLAMA_FLASH_ATTENTION` ni `OLLAMA_KV_CACHE_TYPE`. Para medir
+   optimizaciones con etiquetas nuevas (`B-t4-opt-*`), ver `docs/OLLAMA_RENDIMIENTO.md`.
+
 3. **Firewall** (PowerShell como administrador):
 
    ```powershell

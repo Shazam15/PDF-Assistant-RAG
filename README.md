@@ -205,6 +205,8 @@ ollama serve
 
 En macOS y Windows también puede instalarse desde [ollama.com](https://ollama.com/).
 
+Para reducir memoria y latencia (flash attention y KV cache en `q8_0`), ver [docs/OLLAMA_RENDIMIENTO.md](docs/OLLAMA_RENDIMIENTO.md).
+
 ### 4. Variables de entorno
 
 ```bash

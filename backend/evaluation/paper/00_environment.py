@@ -224,6 +224,65 @@ def ollama_info(model: str, context_window: int, embedding_model: Optional[str])
     return info
 
 
+OLLAMA_PERF_VARS = ("OLLAMA_FLASH_ATTENTION", "OLLAMA_KV_CACHE_TYPE", "OLLAMA_CONTEXT_LENGTH",
+                    "OLLAMA_KEEP_ALIVE", "OLLAMA_NUM_PARALLEL", "OLLAMA_MAX_LOADED_MODELS")
+_LOG_PATTERNS = (
+    # Runtime lines written when a model is loaded (llama.cpp runner), not the
+    # "server config" line, which only echoes the environment.
+    ("flash_attention", re.compile(r"Flash Attention (?:enabled|disabled)|flash_attn\s*=", re.IGNORECASE)),
+    ("kv_cache", re.compile(r"llama_kv_cache: size = .*K \(\w+\).*V \(\w+\)")),
+)
+
+
+def local_ollama_env() -> Dict[str, str]:
+    """Performance variables of a LOCAL Ollama server.
+
+    The Mac app reads them from ``launchctl``; ``ollama serve`` from the shell
+    environment. They only describe what was configured: ``ollama_log_evidence``
+    shows what the server actually applied (it may silently fall back to f16).
+    """
+    values: Dict[str, str] = {}
+    for name in OLLAMA_PERF_VARS:
+        value = os.environ.get(name)
+        if not value and platform.system() == "Darwin":
+            value = run(["launchctl", "getenv", name])
+        if value:
+            values[name] = value.strip()
+    return values
+
+
+def ollama_log_evidence(max_lines: int = 20000) -> Dict[str, Any]:
+    """Last flash-attention / KV-cache lines the local Ollama server logged when
+    loading a model (newest log first; rotated logs are searched too)."""
+    logs: list = []
+    for folder in [Path.home() / ".ollama" / "logs"] + (
+        [Path(os.environ["LOCALAPPDATA"]) / "Ollama"] if os.environ.get("LOCALAPPDATA") else []
+    ):
+        logs += [folder / "server.log"] + [folder / f"server-{i}.log" for i in range(1, 10)]
+    sources = []
+    for log in logs:
+        if log.is_file():
+            try:
+                sources.append((str(log), log.read_text(encoding="utf-8", errors="replace").splitlines()[-max_lines:]))
+            except OSError:
+                pass
+    if not sources and platform.system() == "Linux":
+        output = run(["journalctl", "-u", "ollama", "--no-pager", "-n", str(max_lines)])
+        if output:
+            sources.append(("journalctl -u ollama", output.splitlines()))
+    evidence: Dict[str, Any] = {"source": None}
+    for key, pattern in _LOG_PATTERNS:
+        for source, lines in sources:
+            match = next((line.strip() for line in reversed(lines) if pattern.search(line)), None)
+            if match:
+                evidence[key] = match[-200:]
+                evidence["source"] = evidence["source"] or source
+                break
+        else:
+            evidence[key] = None
+    return evidence
+
+
 def database_info(settings) -> Dict[str, Any]:
     url = str(settings.DATABASE_URL)
     info: Dict[str, Any] = {"scheme": url.split(":", 1)[0]}
@@ -312,7 +371,15 @@ def to_markdown(env: Dict[str, Any]) -> str:
         ("Ventana de contexto", f"{cfg.get('LLM_CONTEXT_WINDOW')} tokens (nativa del modelo: {oll.get('native_context_length', '—')})"),
         ("Pensamiento (thinking)", "desactivado" if cfg.get("LLM_DISABLE_THINKING") else "por defecto del modelo"),
         ("Ollama", f"{oll.get('version')}, keep_alive {cfg.get('OLLAMA_KEEP_ALIVE') or 'por defecto del servidor'}"
-                   + (f", {server.get('ollama_env')}" if server.get("ollama_env") else "")),
+                   + (f", {server.get('ollama_env')}" if server.get("ollama_env") else "")
+                   + (", " + ", ".join(f"{k}={v}" for k, v in oll["local_env"].items())
+                      if oll.get("local_env") else "")),
+        *([("Flash attention / KV cache (log del servidor)",
+            f"{oll['log_evidence'].get('flash_attention') or '—'} · {oll['log_evidence'].get('kv_cache') or '—'}")]
+          if (oll.get("log_evidence") or {}).get("source") else []),
+        *([("Flash attention / KV cache (log del servidor)",
+            f"{server.get('ollama_log_flash_attention') or '—'} · {server.get('ollama_log_kv_cache') or '—'}")]
+          if server.get("ollama_log_flash_attention") or server.get("ollama_log_kv_cache") else []),
         ("Rama / commit", f"{env.get('git_branch')} / {env['git_commit'][:7]}"),
         ("Python / PyTorch", f"{env['software']['python']} / {env['software']['torch'].get('version')}"),
         ("Sistema operativo", env["software"]["os"]),
@@ -367,6 +434,9 @@ def main() -> None:
             json.loads(args.server_info.read_text(encoding="utf-8-sig")) if args.server_info else None
         ),
     }
+    if not settings_remote(settings):
+        env["ollama"]["local_env"] = local_ollama_env()
+        env["ollama"]["log_evidence"] = ollama_log_evidence()
     out_dir = _common.results_dir(args.label)
     _common.write_json(out_dir / "environment.json", env)
     markdown = to_markdown(env)

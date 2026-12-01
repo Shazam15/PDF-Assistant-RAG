@@ -36,6 +36,25 @@ foreach ($name in "OLLAMA_KEEP_ALIVE", "OLLAMA_NUM_PARALLEL", "OLLAMA_MAX_LOADED
     if ($value) { $ollamaEnv += "$name=$value" }
 }
 
+# Lo que el servidor aplico de verdad al cargar el ultimo modelo (las variables solo dicen lo configurado;
+# con un tipo de KV no soportado Ollama vuelve a f16 sin avisar). Busca en server.log y en los rotados.
+$flashLine = $null
+$kvLine = $null
+$logDir = Join-Path $env:LOCALAPPDATA "Ollama"
+$logs = @("server.log") + (1..9 | ForEach-Object { "server-$_.log" })
+foreach ($name in $logs) {
+    $path = Join-Path $logDir $name
+    if (-not (Test-Path $path)) { continue }
+    $lines = Get-Content -Path $path -Tail 20000 -ErrorAction SilentlyContinue
+    if (-not $flashLine) {
+        $flashLine = $lines | Select-String -Pattern "Flash Attention (enabled|disabled)|flash_attn\s*=" | Select-Object -Last 1
+    }
+    if (-not $kvLine) {
+        $kvLine = $lines | Select-String -Pattern "llama_kv_cache: size = .*K \(\w+\).*V \(\w+\)" | Select-Object -Last 1
+    }
+    if ($flashLine -and $kvLine) { break }
+}
+
 $info = [ordered]@{
     captured_at        = (Get-Date).ToUniversalTime().ToString("o")
     cpu                = "$(($cpu | Select-Object -First 1).Name.Trim()) - $(@($cpu).Count) socket(s), " +
@@ -47,6 +66,8 @@ $info = [ordered]@{
     os                 = "$($os.Caption) $($os.Version)"
     ollama_version     = $ollamaVersion
     ollama_env         = ($ollamaEnv -join ", ")
+    ollama_log_flash_attention = if ($flashLine) { $flashLine.Line.Trim() } else { $null }
+    ollama_log_kv_cache        = if ($kvLine) { $kvLine.Line.Trim() } else { $null }
 }
 $info | ConvertTo-Json -Depth 4 | Set-Content -Path $Output -Encoding UTF8
 Write-Output "Guardado en $Output"
