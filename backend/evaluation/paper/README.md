@@ -304,3 +304,24 @@ publicarlos como «resultados crudos».
 8. **`run_ragas_eval.py` usa la API de Hugging Face** (en ambas ramas). La
    Tabla 8 se genera aquí con juez local y compara C3 frente a C4.
 9. **Bug del reranker en la rama de la PC:** ver §0, punto 2.
+
+---
+
+## 5. Banco de latencia (optimizaciones, fuera del artículo)
+
+`06_latency_bench.py` mide optimizaciones de inferencia sin tocar los resultados
+del artículo. Usa un subconjunto fijo de 20 preguntas estratificado por dominio
+(`latency_subset.jsonl`), las condiciones C4 (`simple_rag`) y C5
+(`research_rag`), y etiquetas nuevas. Las etiquetas del artículo (`A-mac`,
+`B-t4`, `B-t4-4b`, `B-t4-14b`) están bloqueadas para `run`.
+
+```bash
+python evaluation/paper/06_latency_bench.py run --label A-mac-opt-fa --user-email atlas-eval@eval.test
+python evaluation/paper/06_latency_bench.py report A-mac A-mac-opt-fa --output /tmp/latencia.md
+```
+
+`report` filtra la referencia a las mismas preguntas y condiciones y muestra,
+por condición: latencia mediana y p95, llamadas LLM, % resuelto en una sola
+llamada, tiempo LLM, recuperación, tokens generados, tok/s de decode y prefill
+y abstenciones. Mide una sola variable por etiqueta (p. ej. `-opt-fa`,
+`-opt-kvq8`, `-opt-llamacpp-ngram`) para atribuir cada mejora.
