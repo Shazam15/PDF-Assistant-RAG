@@ -195,6 +195,17 @@ class Settings(BaseSettings):
     # ── Reranker ─────────────────────────────────────────
     RERANKER_MODEL: str = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
     RERANK_MAX_LENGTH: int = 2048
+    RERANK_BATCH_SIZE: int = 32
+    # Weights dtype for a local reranker: float32 (default), float16, bfloat16
+    # or auto (float16 on CUDA). fp16 uses the T4's tensor cores (~8x FP32).
+    RERANKER_DTYPE: str = "float32"
+    # local = sentence-transformers in this process; http = a /rerank endpoint
+    # (llama.cpp server --reranking, TEI or Infinity), e.g. on the GPU server
+    # when the ATLAS client has no GPU.
+    RERANKER_BACKEND: Literal["local", "http"] = "local"
+    RERANKER_URL: str = "http://localhost:8081/v1/rerank"
+    RERANKER_HTTP_MODEL: str = ""
+    RERANKER_HTTP_TIMEOUT_SECONDS: int = 60
     RERANK_RELEVANCE_THRESHOLD: float = 0.5
     RERANK_SCORE_MARGIN: float = 0.15
     RETRIEVAL_PLANNER_MAX_TOKENS: int = 256

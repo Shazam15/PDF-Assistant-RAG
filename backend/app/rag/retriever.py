@@ -2,6 +2,7 @@
 import logging
 import re
 import statistics
+import time
 from typing import List, Dict, Any, Optional
 
 try:
@@ -388,10 +389,15 @@ def retrieve(
                 len(document_shortlist),
             )
 
+    timings = {"embed": 0.0, "vector": 0.0, "lexical": 0.0, "rerank": 0.0}
+    gathered: List[tuple] = []
     for facet_index, search_query in enumerate(search_queries, 1):
         facet_id = f"F{facet_index}"
+        started = time.perf_counter()
+        query_embedding = embed_query(search_query)
+        timings["embed"] += time.perf_counter() - started
         vector_kwargs = {
-            "query_embedding": embed_query(search_query),
+            "query_embedding": query_embedding,
             "user_id": user_id,
             "document_id": document_id,
             "top_k": candidate_top_k,
@@ -405,22 +411,44 @@ def retrieve(
         if document_shortlist:
             vector_kwargs["document_ids"] = document_shortlist
             lexical_kwargs["document_ids"] = document_shortlist
+        started = time.perf_counter()
         vector_candidates = query_chunks(**vector_kwargs)
+        timings["vector"] += time.perf_counter() - started
+        started = time.perf_counter()
         lexical_candidates = query_lexical_chunks(**lexical_kwargs)
+        timings["lexical"] += time.perf_counter() - started
         candidates = reciprocal_rank_fusion([vector_candidates, lexical_candidates], weights=[0.6, 0.4])
-        if not candidates:
-            continue
-        if reranker is not None:
-            ranked = reranker.rerank(
-                query=search_query,
-                documents=candidates[:MAX_FACET_CANDIDATES],
-                top_k=MAX_FACET_CANDIDATES,
-            )
-        else:
-            ranked = candidates[:MAX_FACET_CANDIDATES]
-            for rank, chunk in enumerate(ranked, 1):
+        if candidates:
+            # Copies: every facet is scored before any is merged, so a chunk
+            # object shared between facets must not carry another facet's scores.
+            gathered.append((facet_id, search_query, [dict(c) for c in candidates[:MAX_FACET_CANDIDATES]]))
+
+    started = time.perf_counter()
+    if reranker is not None and hasattr(reranker, "rerank_many"):
+        # One scoring pass for every facet: the cross-encoder batches across
+        # facets instead of paying one forward call per facet.
+        ranked_lists = reranker.rerank_many(
+            [(search_query, candidates, MAX_FACET_CANDIDATES) for _, search_query, candidates in gathered]
+        )
+    elif reranker is not None:
+        ranked_lists = [
+            reranker.rerank(query=search_query, documents=candidates, top_k=MAX_FACET_CANDIDATES)
+            for _, search_query, candidates in gathered
+        ]
+    else:
+        ranked_lists = []
+        for _, _, candidates in gathered:
+            for rank, chunk in enumerate(candidates, 1):
                 chunk["relevance_score"] = 1.0 / rank
                 chunk["rerank_rank"] = rank
+            ranked_lists.append(candidates)
+    timings["rerank"] += time.perf_counter() - started
+    logger.info(
+        "Retrieval timings: queries=%d embed=%.2fs vector=%.2fs lexical=%.2fs rerank=%.2fs",
+        len(search_queries), timings["embed"], timings["vector"], timings["lexical"], timings["rerank"],
+    )
+
+    for (facet_id, search_query, _), ranked in zip(gathered, ranked_lists):
         ranked = _relative_rerank_selection(ranked)
         if document_id:
             for chunk in ranked[:final_top_k]:
