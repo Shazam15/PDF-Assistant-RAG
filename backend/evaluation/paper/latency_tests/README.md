@@ -85,6 +85,7 @@ git worktree add /tmp/atlas-perf-b origin/perf-b/latency-bench      # para el sc
 cp -r /tmp/atlas-perf-b/backend/evaluation/paper/latency_tests ~/atlas-latency
 ln -s "$PWD/backend/evaluation/paper/results" /tmp/atlas-perf-b/backend/evaluation/paper/results
 export EVAL_USER=atlas-eval-b@eval.test                              # índice válido de B; nunca atlas-eval
+export EXPECT_OLLAMA=0.33.0                                           # se detiene si Ollama cambia de versión
 ```
 
 Las ramas se pasan como `origin/<rama>`, así no hace falta crearlas en local. Lanza `~/atlas-latency/run_branch_test.sh` siempre desde el checkout del repo; si no, define `ATLAS_REPO`. Si el virtualenv no está en `.venv` ni en `backend/.venv`, define `ATLAS_VENV`.
@@ -92,9 +93,10 @@ Las ramas se pasan como `origin/<rama>`, así no hace falta crearlas en local. L
 El script:
 - crea un *worktree* de la rama en `/tmp/atlas-latency-wt/`;
 - enlaza `backend/data` y los `.env` del checkout principal y usa su virtualenv;
-- copia los resultados a `backend/evaluation/paper/results/<etiqueta>/`, junto con un `env.txt`.
+- escribe los resultados directamente en `backend/evaluation/paper/results/<etiqueta>/` (el *worktree* solo tiene un enlace a esa carpeta), junto con un `env.txt`;
+- con `EXPECT_OLLAMA` definido, pasa `--expect-ollama` a `03_run_ablation.py`: no arranca, o se detiene a mitad, si el servidor reporta otra versión.
 
-Si una corrida se corta, al relanzarla con la misma etiqueta continúa donde se quedó.
+Si una corrida se corta (Ctrl+C, error, terminal cerrada), lo ya registrado se conserva: al relanzarla con la misma etiqueta continúa donde se quedó.
 
 ### Pruebas, en orden de prioridad para B
 
