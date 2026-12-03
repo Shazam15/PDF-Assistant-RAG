@@ -4,11 +4,11 @@
 # shares the main checkout's backend/data, .env files and virtualenv.
 #
 # Usage:
-#   EVAL_USER=atlas-eval-b@eval.test \
-#     ./run_branch_test.sh <branch> <label> <conditions> [VAR=value ...]
+#   cd <repo> && EVAL_USER=atlas-eval-b@eval.test \
+#     ~/atlas-latency/run_branch_test.sh <branch> <label> <conditions> [VAR=value ...]
 #
 # Example (config B, first-draft fixes, single attempt):
-#   EVAL_USER=atlas-eval-b@eval.test ./run_branch_test.sh perf/first-draft-citations \
+#   EVAL_USER=atlas-eval-b@eval.test ~/atlas-latency/run_branch_test.sh origin/perf-b/first-draft-citations \
 #     B-t4-lt-fdc-fix-1call C4 EVIDENCE_NUMBER_NORMALIZATION=true \
 #     EVIDENCE_CHECK_PARENT_TEXT=true EVIDENCE_ROBUST_SENTENCE_SPLIT=true DIRECT_RAG_MAX_ATTEMPTS=1
 #
@@ -22,7 +22,10 @@ if [ $# -lt 3 ] || [ -z "${EVAL_USER:-}" ]; then
 fi
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-REPO="${ATLAS_REPO:-$(git -C "$HERE" rev-parse --show-toplevel)}"
+# The repository is the one you run this from (or ATLAS_REPO), so the script
+# also works from a copy kept outside the repo.
+REPO="${ATLAS_REPO:-$(git rev-parse --show-toplevel 2>/dev/null || git -C "$HERE" rev-parse --show-toplevel 2>/dev/null || true)}"
+[ -n "$REPO" ] || { echo "Ejecútalo desde el checkout del repo o define ATLAS_REPO." >&2; exit 2; }
 BRANCH="$1"; LABEL="$2"; CONDITIONS="$3"; shift 3
 DATASET="${DATASET:-$HERE/subset5.jsonl}"
 WT="${TMPDIR:-/tmp}/atlas-latency-wt/${BRANCH//\//_}"

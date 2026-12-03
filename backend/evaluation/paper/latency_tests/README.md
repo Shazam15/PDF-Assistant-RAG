@@ -53,24 +53,48 @@ En C5 las tres variantes fallan las mismas dos preguntas, así que el fallo est�
 
 ## Repetir en la configuración B (cliente Zorin + servidor Windows con la T4)
 
-### Requisito: una base que corra en B
+### Ramas para B
 
 Las ramas `perf/*` salen de `feature/claim-mediation` (`d3a9940`). La configuración B usa `874b552` (`frontend/tailwind-v3-no-avx2-fallback`), y en esa base está lo que el cliente necesita:
 - el perfil `lan_client`;
 - los embeddings servidos por Ollama (`EMBEDDING_BACKEND=ollama`), con los que se indexó `atlas-eval-b`;
 - la búsqueda léxica en Postgres.
 
-Sin eso, las ramas `perf/*` calculan embeddings distintos de los del índice. **Hay que portar los cambios a esa base antes de medir en B.** Con este script basta con pasarle el nombre de la rama portada.
+Con las ramas `perf/*` el agente calcularía embeddings distintos de los del índice, así que **en B se usan las ramas `perf-b/*`**: los mismos cambios portados sobre `874b552`, con los mismos interruptores apagados por defecto.
+
+| Rama para B | Equivale a | Diferencia con la original |
+|---|---|---|
+| `frontend/tailwind-v3-no-avx2-fallback` | base | es la base: `874b552`, la misma de `B-t4-4b` |
+| `perf-b/latency-bench` | `perf/latency-bench` | ninguna; contiene esta carpeta y `06_latency_bench.py` |
+| `perf-b/retrieval-gpu` | `perf/retrieval-gpu` | ninguna en el código del reranker |
+| `perf-b/first-draft-citations` | `perf/first-draft-citations` | la base no tiene mediación, así que la normalización de números vive en `app/rag/numbers.py` y con 1 intento la ruta directa poda, como ya hacía esta base tras 2 |
+| `perf-b/prompt-prefix-cache` | `perf/prompt-prefix-cache` | sin los ajustes de mediación, que esta base no tiene |
+
+`perf/llm-backend-llamacpp` no está portada: `874b552` ya trae su propio `llm_client.py` y la fusión no es directa. En el Mac `llama-server` no aportó velocidad.
+
+La suite del backend da el mismo resultado en la base y en las cuatro ramas `perf-b/*`: un único fallo, que ya existe en `874b552` (`test_experimental_branch_defaults_to_ubuntu_t4_and_14b_llm`).
 
 ### Preparación en el Zorin
 
+Desde el checkout del repo en el Zorin, sin cambiar de rama:
+
 ```bash
+cd <ruta-del-repo>
 git fetch origin
-cp -r backend/evaluation/paper/latency_tests ~/atlas-latency   # el script y el subconjunto, fuera del repo
-export EVAL_USER=atlas-eval-b@eval.test                        # índice válido de B; nunca atlas-eval
+git worktree add /tmp/atlas-perf-b origin/perf-b/latency-bench      # para el script y el informe
+cp -r /tmp/atlas-perf-b/backend/evaluation/paper/latency_tests ~/atlas-latency
+ln -s "$PWD/backend/evaluation/paper/results" /tmp/atlas-perf-b/backend/evaluation/paper/results
+export EVAL_USER=atlas-eval-b@eval.test                              # índice válido de B; nunca atlas-eval
 ```
 
-`run_branch_test.sh` crea un *worktree* de la rama en `/tmp/atlas-latency-wt/`, enlaza `backend/data` y los `.env` del checkout principal, usa su `.venv` y copia los resultados a `backend/evaluation/paper/results/<etiqueta>/` junto con un `env.txt`. Si una corrida se corta, al relanzarla con la misma etiqueta continúa donde se quedó.
+Las ramas se pasan como `origin/<rama>`, así no hace falta crearlas en local. Lanza `~/atlas-latency/run_branch_test.sh` siempre desde el checkout del repo; si no, define `ATLAS_REPO`. Si el virtualenv no está en `.venv` ni en `backend/.venv`, define `ATLAS_VENV`.
+
+El script:
+- crea un *worktree* de la rama en `/tmp/atlas-latency-wt/`;
+- enlaza `backend/data` y los `.env` del checkout principal y usa su virtualenv;
+- copia los resultados a `backend/evaluation/paper/results/<etiqueta>/`, junto con un `env.txt`.
+
+Si una corrida se corta, al relanzarla con la misma etiqueta continúa donde se quedó.
 
 ### Pruebas, en orden de prioridad para B
 
@@ -78,30 +102,30 @@ En B la recuperación es el 66 % del tiempo de research, así que primero va el 
 
 | # | Prueba | Comando (`~/atlas-latency/run_branch_test.sh …`) | Cambio en el servidor |
 |---|---|---|---|
-| 1 | Base C4 y C5 | `<base-B> B-t4-lt-base C4,C5` | ninguno |
-| 2 | Reranker en la T4 por HTTP | `<retrieval-gpu-B> B-t4-lt-rerank-http C5 RERANKER_BACKEND=http RERANKER_URL=http://<IP-servidor>:8081/v1/rerank` | servir el reranker (ver abajo) |
-| 3 | Reranker por lotes en CPU | `<retrieval-gpu-B> B-t4-lt-rerankbatch C5` | ninguno |
-| 4 | Arreglos del revisor | `<first-draft-B> B-t4-lt-fdc-fix C4 EVIDENCE_NUMBER_NORMALIZATION=true EVIDENCE_CHECK_PARENT_TEXT=true EVIDENCE_ROBUST_SENTENCE_SPLIT=true` | ninguno |
+| 1 | Base C4 y C5 | `origin/frontend/tailwind-v3-no-avx2-fallback B-t4-lt-base C4,C5` | ninguno |
+| 2 | Reranker en la T4 por HTTP | `origin/perf-b/retrieval-gpu B-t4-lt-rerank-http C5 RERANKER_BACKEND=http RERANKER_URL=http://<IP-servidor>:8081/v1/rerank` | servir el reranker (ver abajo) |
+| 3 | Reranker por lotes en CPU | `origin/perf-b/retrieval-gpu B-t4-lt-rerankbatch C5` | ninguno |
+| 4 | Arreglos del revisor | `origin/perf-b/first-draft-citations B-t4-lt-fdc-fix C4 EVIDENCE_NUMBER_NORMALIZATION=true EVIDENCE_CHECK_PARENT_TEXT=true EVIDENCE_ROBUST_SENTENCE_SPLIT=true` | ninguno |
 | 5 | Arreglos + 1 intento | igual que 4 + `DIRECT_RAG_MAX_ATTEMPTS=1`, etiqueta `B-t4-lt-fdc-fix-1call` | ninguno |
-| 6 | Prefijo compartido | `<prefix-B> B-t4-lt-prefix C5 RESEARCH_SHARED_EVIDENCE_PREFIX=true` | ninguno |
-| 7 | KV q8_0 en la T4 | `<base-B> B-t4-lt-kvq8 C4` | `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0` y reiniciar Ollama |
-| 8 | llama-server en la T4 (opcional) | `<llamacpp-B> B-t4-lt-llama C4 LLM_BACKEND=openai LLM_BASE_URL=http://<IP-servidor>:8080/v1` | `llama-server` con el mismo GGUF |
+| 6 | Prefijo compartido | `origin/perf-b/prompt-prefix-cache B-t4-lt-prefix C5 RESEARCH_SHARED_EVIDENCE_PREFIX=true` | ninguno |
+| 7 | KV q8_0 en la T4 | `origin/frontend/tailwind-v3-no-avx2-fallback B-t4-lt-kvq8 C4` | `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0` y reiniciar Ollama |
+| 8 | llama-server en la T4 (opcional) | sin rama portada todavía | `llama-server` con el mismo GGUF |
 
 - **Prueba 2:** sirve el **mismo** cross-encoder (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`) en la T4 con un servidor `/rerank` que lo admita, como TEI o Infinity. Así los rankings no cambian. Con otro modelo, por ejemplo un reranker GGUF en `llama-server --reranking`, ya no se compara solo la latencia.
   - `RERANKER_HTTP_SCORES=logit` si el servidor devuelve puntuaciones crudas.
   - `RERANKER_HTTP_SCORES=probability` si devuelve valores en [0, 1].
   - Verifica la escala con una consulta antes de medir.
 - **Prueba 7:** se configura en el servidor Windows y se comprueba en `%LOCALAPPDATA%\Ollama\server.log` (`llama_kv_cache: ... K (q8_0)`). Lo explica `docs/OLLAMA_RENDIMIENTO.md` en `perf/ollama-fa-kvq8`. **Al terminar, quita las dos variables y reinicia Ollama**, porque afectan a todo lo que use ese servidor.
-- **Prueba 8:** sigue `docs/LLAMA_SERVER.md` en `perf/llm-backend-llamacpp`. En el Mac el n-gram aceptó solo el 8,7 % de los tokens, así que probablemente tampoco rinda en la T4. Pruébalo solo si sobra tiempo. Para ver la aceptación: `curl -s <IP-servidor>:8080/metrics | grep spec_decode`.
+- **Prueba 8:** necesita portar antes `perf/llm-backend-llamacpp` (ver `docs/LLAMA_SERVER.md` en esa rama). En el Mac el n-gram aceptó solo el 8,7 % de los tokens, así que probablemente tampoco rinda en la T4. Pruébalo solo si sobra tiempo. Para ver la aceptación: `curl -s <IP-servidor>:8080/metrics | grep spec_decode`.
 
 ### Informe
 
-Desde un checkout en `perf/latency-bench`:
-
 ```bash
-cd backend
-../.venv/bin/python evaluation/paper/06_latency_bench.py report B-t4-lt-base B-t4-lt-fdc-fix B-t4-lt-fdc-fix-1call \
+cd /tmp/atlas-perf-b/backend
+<ruta-del-repo>/.venv/bin/python evaluation/paper/06_latency_bench.py report B-t4-lt-base B-t4-lt-fdc-fix B-t4-lt-fdc-fix-1call \
   --conditions C4 --dataset ~/atlas-latency/subset5.jsonl
 ```
+
+Al terminar todas las pruebas: `git worktree remove --force /tmp/atlas-perf-b`.
 
 Revisa también la calidad, respuesta por respuesta, contra la columna `reference` de `runs.jsonl`. Una mediana más baja no basta.
