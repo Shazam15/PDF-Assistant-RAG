@@ -1,0 +1,2 @@
+llama_context: flash_attn            = enabled
+llama_kv_cache: size =  612.00 MiB (  8192 cells,  36 layers,  1/1 seqs), K (q8_0):  306.00 MiB, V (q8_0):  306.00 MiB

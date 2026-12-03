@@ -325,3 +325,8 @@ por condición: latencia mediana y p95, llamadas LLM, % resuelto en una sola
 llamada, tiempo LLM, recuperación, tokens generados, tok/s de decode y prefill
 y abstenciones. Mide una sola variable por etiqueta (p. ej. `-opt-fa`,
 `-opt-kvq8`, `-opt-llamacpp-ngram`) para atribuir cada mejora.
+
+Las pruebas pequeñas, de 5 preguntas y una rama `perf/*` cada una, están en
+[`latency_tests/`](latency_tests/README.md). Esa carpeta tiene los resultados
+del Mac, el script `run_branch_test.sh` para repetirlas en cualquier rama sin
+cambiar el checkout y la lista de pruebas para la configuración B.
