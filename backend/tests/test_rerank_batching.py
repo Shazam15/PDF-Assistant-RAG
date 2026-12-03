@@ -72,7 +72,7 @@ def test_fp16_is_opt_in(monkeypatch):
     cross_encoder = MagicMock()
     monkeypatch.setattr(reranker_module, "CrossEncoder", cross_encoder)
     monkeypatch.setattr(reranker_module.torch.cuda, "is_available", lambda: True)
-    monkeypatch.setattr(Reranker, "_safe_max_length", staticmethod(lambda name, value: value))
+    monkeypatch.setattr(Reranker, "_safe_max_length", staticmethod(lambda name, value: value), raising=False)
 
     monkeypatch.setattr(reranker_module.get_settings(), "RERANKER_DTYPE", "float32")
     Reranker(model_name="test", device="cuda")._load_model()

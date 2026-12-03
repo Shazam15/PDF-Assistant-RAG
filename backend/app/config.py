@@ -5,6 +5,7 @@ All config is loaded from environment variables with sensible defaults.
 import os
 import secrets
 from functools import lru_cache
+from typing import Literal
 
 from pydantic import ConfigDict, model_validator
 from pydantic_settings import BaseSettings
