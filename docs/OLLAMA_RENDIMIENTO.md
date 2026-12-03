@@ -6,7 +6,7 @@ backend. Afectan a todos los modelos que sirva ese Ollama.
 | Variable | Valor recomendado | Qué hace |
 |---|---|---|
 | `OLLAMA_FLASH_ATTENTION` | `1` | Atención exacta por bloques. Igual calidad, algo más rápida al leer prompts largos y con menos memoria. Hace falta para cuantizar el KV cache. |
-| `OLLAMA_KV_CACHE_TYPE` | `q8_0` | Guarda el KV cache en 8 bits: la mitad de memoria, sin pérdida apreciable. **No uses `q4_0`**: degrada la recuperación de detalles en contexto largo, que es lo que necesitan las citas textuales. |
+| `OLLAMA_KV_CACHE_TYPE` | `q8_0` en la T4; **no en el Mac** (ver abajo) | Guarda el KV cache en 8 bits: la mitad de memoria, sin pérdida apreciable. **No uses `q4_0`**: degrada la recuperación de detalles en contexto largo, que es lo que necesitan las citas textuales. |
 
 ## Qué esperar
 
@@ -15,8 +15,8 @@ Para `qwen3:4b-instruct-2507-q4_K_M` a 8.192 tokens de contexto, el KV cache ocu
 
 - **Mac M1 8 GB:**
   - En las corridas del artículo, Ollama ya activaba flash attention sola (`flash_attn = auto` → `Flash Attention enabled` en `~/.ollama/logs/server-*.log`). Fijarla a `1` solo garantiza que siga así.
-  - La mejora real es `q8_0`. Libera ~576 MiB en una máquina donde conviven LLM, embeddings, reranker y NLI, y reduce la presión de memoria y el swap, que inflan el p95.
-  - No esperes más tok/s por sí solo: el decode sigue limitado por el ancho de banda de la memoria.
+  - **No uses `q8_0`.** Medido el 2026-12-02, con Ollama 0.40.18 y 5 preguntas en C4: el KV cache baja de 1.152 a 612 MiB, pero el decode cae de 15,5 a 12,5 tok/s y la latencia mediana sube de 146 a 167 s (+14 %). En Metal, descuantizar dentro de flash attention cuesta más de lo que ahorra con unos 5.500 tokens de contexto. Evidencia: `backend/evaluation/paper/latency_tests/` en `perf/latency-bench` (`A-mac-kvtest-f16` frente a `A-mac-kvtest-q8`).
+  - Solo tendría sentido si el problema fuera quedarse sin memoria, no la velocidad.
 - **Tesla T4 (16 GB):**
   - Con 4B sobra VRAM, así que `q8_0` casi no cambia nada. Sirve si subes a 14B o a más contexto.
   - Flash attention ahorra poco: el prefill ya va a ~4–5k tok/s.
