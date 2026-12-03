@@ -339,6 +339,16 @@ class Settings(BaseSettings):
     # (paper: 2). In the paper runs the rewrite came back clean in 4/50 cases
     # yet doubled the LLM time; 1 goes straight to mediation/pruning.
     DIRECT_RAG_MAX_ATTEMPTS: int = Field(default=2, ge=1, le=2)
+    # Text the evidence review checks a cited claim against. False = paper
+    # behaviour: the child chunk, although the model wrote from the wider parent
+    # passage (context_text), so values visible to the model read as missing.
+    # True = the same passage the model saw.
+    EVIDENCE_CHECK_PARENT_TEXT: bool = False
+    # Sentence splitting for the evidence review, pruning and mediation. False =
+    # paper behaviour: split after every ". ", which breaks "Ae. albopictus" or a
+    # quoted passage and leaves fragments such as "albopictus* ...". True = keep
+    # abbreviations, lowercase continuations and open quotes inside the sentence.
+    EVIDENCE_ROBUST_SENTENCE_SPLIT: bool = False
     # ── Vision / Image captioning ─────────────────────
     VISION_PROVIDER: str | None = None  # e.g. 'openai'
     VISION_MODEL: str | None = None

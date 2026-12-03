@@ -169,7 +169,7 @@ def _parse(answer: str, valid_ids: set[str], support_texts: Dict[str, str]) -> L
         prefix = prefix_match.group(1) if prefix_match else ""
         body = raw[len(prefix):].strip() if prefix else stripped
         line = _Line(raw=raw, prefix=prefix)
-        for sentence in re.split(r"(?<=[.!?])\s+", body):
+        for sentence in agent._split_sentences(body):
             sentence = sentence.strip()
             if not sentence:
                 continue

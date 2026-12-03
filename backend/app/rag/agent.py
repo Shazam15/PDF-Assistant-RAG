@@ -1150,6 +1150,57 @@ def _nli_scores(premise: str, hypothesis: str) -> Optional[Dict[str, float]]:
         return None
 
 
+# Tokens that end in a period without ending the sentence: genus abbreviations
+# ("Ae.", "Cx."), initials, and common bibliographic or Spanish abbreviations.
+_NON_TERMINAL_ABBREVIATIONS = {
+    "al", "approx", "aprox", "ca", "cap", "cf", "dr", "dra", "ed", "eds", "eq", "fig", "figs",
+    "ing", "lic", "no", "nº", "núm", "op", "p", "pp", "prof", "sr", "sra", "srta", "tab",
+    "vol", "vols", "vs",
+}
+_SENTENCE_BOUNDARY_RE = re.compile(r"[.!?](?=\s+)")
+
+
+def _split_sentences(text: str) -> List[str]:
+    """Split a line into sentences; the paper splitter unless the robust one is on."""
+    if not settings.EVIDENCE_ROBUST_SENTENCE_SPLIT:
+        return [part for part in re.split(r"(?<=[.!?])\s+", text) if part.strip()]
+    sentences: List[str] = []
+    start = 0
+    for match in _SENTENCE_BOUNDARY_RE.finditer(text):
+        end = match.end()
+        candidate = text[start:end]
+        following = text[end:].lstrip()
+        if not following:
+            continue
+        if match.group() == ".":
+            word = re.search(r"([^\W\d_]+)\.$", candidate)
+            token = word.group(1) if word else ""
+            if token and (
+                token.lower() in _NON_TERMINAL_ABBREVIATIONS
+                or len(token) == 1
+                or (len(token) == 2 and token[0].isupper() and token[1].islower())
+            ):
+                continue
+        # A sentence never starts in lowercase, and a quote opened before the
+        # boundary has to close before the sentence can end.
+        next_char = following.lstrip("*_([«“\"'")[:1]
+        if next_char.islower():
+            continue
+        rest = text[end:]
+        if (
+            (candidate.count('"') % 2 and '"' in rest)
+            or (candidate.count("“") > candidate.count("”") and "”" in rest)
+            or (candidate.count("«") > candidate.count("»") and "»" in rest)
+        ):
+            continue
+        sentences.append(candidate.strip())
+        start = end
+    tail = text[start:].strip()
+    if tail:
+        sentences.append(tail)
+    return [sentence for sentence in sentences if sentence]
+
+
 def _answer_sentences(answer: str) -> List[str]:
     sentences: List[str] = []
     for line in (answer or "").splitlines():
@@ -1158,7 +1209,7 @@ def _answer_sentences(answer: str) -> List[str]:
             continue
         if re.match(r"^(?:keywords?|palabras clave|fuentes consultadas)\s*:", cleaned, re.IGNORECASE):
             continue
-        sentences.extend(part.strip() for part in re.split(r"(?<=[.!?])\s+", cleaned) if part.strip())
+        sentences.extend(part.strip() for part in _split_sentences(cleaned) if part.strip())
     return sentences
 
 
@@ -1221,10 +1272,14 @@ def _source_support_texts(
         for source in sources
         if source.get("source_id")
     }
+    use_parent = settings.EVIDENCE_CHECK_PARENT_TEXT
     for chunk in evidence_chunks or []:
         source_id = str(chunk.get("source_id") or "")
         if source_id:
-            texts[source_id] = str(chunk.get("text") or chunk.get("snippet") or texts.get(source_id, ""))
+            parent = (chunk.get("context_text") or chunk.get("parent_text")) if use_parent else None
+            texts[source_id] = str(
+                parent or chunk.get("text") or chunk.get("snippet") or texts.get(source_id, "")
+            )
     return texts
 
 
@@ -1303,7 +1358,7 @@ def _prune_unsupported_claims(
         prefix = prefix_match.group(1) if prefix_match else ""
         body = line[len(prefix):].strip() if prefix else stripped
         kept_sentences = []
-        for sentence in re.split(r"(?<=[.!?])\s+", body):
+        for sentence in _split_sentences(body):
             sentence = sentence.strip()
             if not sentence:
                 continue
