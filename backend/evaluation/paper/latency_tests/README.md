@@ -9,6 +9,13 @@ Pruebas rápidas de las ramas `perf/*`. Cada prueba corre la ablación de siempr
 | `preflight_b.sh` | Comprobación previa de la configuración B: Ollama, modelos, VRAM, dimensión de embeddings, índice y ramas. No cambia nada. |
 | `run_all_b.sh` | Corre `preflight_b.sh` y luego, en orden, las pruebas de B con el 4B que no cambian el servidor; al final, el informe. |
 | `evidencia_mac/` | Resultados brutos de la configuración A (`runs.jsonl`, `run_meta.json`, `env.txt` con las variables usadas) e informes `informe_C4.md` / `informe_C5.md`. |
+| **`RESULTADOS.md`** | **Todos los resultados (A y B), conclusiones y tabla de qué funcionó.** Se actualiza con cada prueba. |
+| `subset20.jsonl` | Las 20 preguntas de validación (igual que `../latency_subset.jsonl`). |
+| `run_val20_b.sh` | Validación con 20 preguntas en C4: base, arreglos del revisor y arreglos + 1 intento. |
+| `run_kvq8_b.sh` | Prueba 7 (caché KV q8_0, o solo flash attention con `fa`); comprueba por la memoria del modelo que el servidor aplicó el cambio. |
+| `quality_compare.py` | Calidad, latencia y tokens/s por etiqueta y por pregunta, sin reescribir `results/tables/`; `--parent` usa el criterio corregido. |
+| `measure_embeddings.py` | Cuánto pesan los embeddings, sueltos y dentro de C4/C5. |
+| `evidencia_b/` | Resultados brutos de la configuración B (`B-t4-lt*`) e informes de `06_latency_bench.py`. |
 
 Son 5 preguntas y una sola repetición, así que las cifras sirven para descartar o priorizar, no para el paper. Lo que se decida se valida después con el subconjunto de 20 preguntas (`06_latency_bench.py`).
 

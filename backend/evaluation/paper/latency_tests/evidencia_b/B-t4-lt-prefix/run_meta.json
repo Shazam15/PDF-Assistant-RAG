@@ -1,0 +1,42 @@
+{
+  "label": "B-t4-lt-prefix",
+  "dataset": "/tmp/atlas-subset.YtYI0E/subset.jsonl",
+  "questions": 5,
+  "conditions": {
+    "C5": "research_rag completo (planificación, auditoría, rondas correctivas, verificación, reparación)"
+  },
+  "repeats": 1,
+  "seed": 13,
+  "temperature": 0,
+  "git_commit": "ea2523f7996da9773bf21d5a00043bd680e58da8",
+  "git_dirty": false,
+  "settings": {
+    "MODEL_PROFILE": "lan_client",
+    "LLM_MODEL": "qwen3:4b-instruct-2507-q4_K_M",
+    "LLM_CONTEXT_WINDOW": 8192,
+    "LLM_MAX_NEW_TOKENS": 3072,
+    "LLM_DISABLE_THINKING": true,
+    "AGENT_SYNTHESIS_MAX_TOKENS": 2048,
+    "EMBEDDING_MODEL": "Qwen/Qwen3-Embedding-0.6B",
+    "EMBEDDING_DEVICE": "cpu",
+    "RERANKER_MODEL": "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1",
+    "RERANKER_DEVICE": "cpu",
+    "CORPUS_STORE_BACKEND": "postgres",
+    "PDF_EXTRACTION_MODE": "fast",
+    "TOP_K_RETRIEVAL": 30,
+    "TOP_K_RERANK": 12,
+    "RESEARCH_MAX_ROUNDS": 2,
+    "RESEARCH_MAX_FACETS": 5,
+    "RESEARCH_TIMEOUT_SECONDS": 1800,
+    "GRAPH_MAX_RELATIONSHIPS": 12,
+    "LANGFUSE_ENABLED": null,
+    "EMBEDDING_BACKEND": "ollama",
+    "EMBEDDING_OLLAMA_MODEL": "qwen3-embedding:0.6b",
+    "OLLAMA_KEEP_ALIVE": "30m",
+    "AGENT_MAX_ITERATIONS": 4,
+    "CPU_THREADS": 4,
+    "OLLAMA_REMOTE": true
+  },
+  "updated_at": "2026-12-03T15:59:02.438711+00:00",
+  "ollama_version": "0.33.0"
+}

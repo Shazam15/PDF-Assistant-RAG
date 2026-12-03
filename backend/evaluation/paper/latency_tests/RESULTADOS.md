@@ -1,0 +1,219 @@
+# Resultados de las pruebas de latencia
+
+Registro de todas las pruebas de latencia hechas hasta ahora, de lo que se concluye de cada una y de qué conviene activar. Se actualiza con cada prueba nueva. Al final hay un [resumen de qué funcionó](#qué-funcionó-y-qué-no).
+
+Última actualización: 2026-12-03.
+
+## Cómo leer estas cifras
+
+- **Cribado con 5 preguntas** (`subset5.jsonl`: q005, q014, q017, q031, q036), una repetición. Sirve para descartar o priorizar, no para el artículo.
+- **Validación con 20 preguntas** (`subset20.jsonl`, igual que `../latency_subset.jsonl`), una repetición. Lo que se adopta se decide aquí.
+- **Cada variante se compara con una base medida el mismo día y en las mismas condiciones.** Las cifras de días distintos no son comparables: `B-t4-lt-base` tarda menos de la mitad que `B-t4-4b` del artículo con las mismas preguntas.
+- **Decode (tok/s)** es la velocidad de generación de Ollama: `eval_count / eval_duration`, sumado sobre todas las ejecuciones.
+- **Prefill (tok/s)** también sale de Ollama, pero cuenta los tokens que reutiliza de su caché de prefijos. Una cifra muy alta (por ejemplo 122 576) significa caché, no velocidad.
+- **Calidad**, con dos criterios para el respaldo de afirmaciones:
+  - **criterio del artículo:** comprueba cada afirmación contra el fragmento hijo. Penaliza a las variantes que reescriben menos, porque el modelo escribe a partir del pasaje padre;
+  - **criterio corregido** (`quality_compare.py --parent`, desde `perf-b/first-draft-citations` con sus interruptores `EVIDENCE_*`): comprueba contra el pasaje padre que vio el modelo. Es el que refleja si la respuesta está respaldada.
+
+Los datos brutos de B están en `evidencia_b/` y los de A en `evidencia_mac/`.
+
+## Configuración B
+
+- **Cliente (Zorin):** i7-2600, 4 núcleos, sin GPU. Corre ATLAS, PostgreSQL con pgvector (`pdf_rag_postgres`) y el reranker `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` en CPU.
+- **Servidor (Windows):** Xeon 6258R, Tesla T4 de 15 GB (más una Quadro P2200 de 5 GB sin usar). Corre Ollama 0.33.0, lanzado a mano con `C:\ollama-0.33.0\ollama.exe serve`.
+- **Modelos:** `qwen3:4b-instruct-2507-q4_K_M` (100 % en GPU, `num_ctx` 8192) y embeddings `qwen3-embedding:0.6b` (1024 dimensiones).
+- **Índice:** usuario `atlas-eval-b@eval.test`, 20 documentos y 796 fragmentos. No usar `atlas-eval`.
+- **Versión de Ollama:** fijada en 0.33.0, porque con 0.34.4 `research_rag` se abstiene. Los scripts se detienen si cambia (`EXPECT_OLLAMA`).
+- **Flash attention:** Ollama 0.33.0 ya la activa sola en la T4. Se comprobó en la prueba 7: forzarla da respuestas idénticas a la base.
+- **Base del código:** `874b552` (`frontend/tailwind-v3-no-avx2-fallback`). Las variantes son las ramas `perf-b/*`, con sus interruptores apagados por defecto.
+
+### Dónde se va el tiempo (base, 4B)
+
+**C4 (`simple_rag`), 20 preguntas, mediana 51,3 s:**
+
+| Parte | Tiempo por pregunta | % |
+|---|---|---|
+| Decode: 1515 tokens a 52,9 tok/s | 28,6 s | ~56 % |
+| Recuperación: búsqueda + reranker en CPU | 14,2 s | ~28 % |
+| Prefill: 10 764 tokens a 3514 tok/s | 3,1 s | ~6 % |
+| Resto: verificación, red | ~5 s | ~10 % |
+
+**C5 (`research_rag`), 5 preguntas, mediana 65,6 s:**
+- La recuperación se lleva 43,4 s por ejecución (~2/3).
+- El LLM se lleva 25,4 s en 7,8 llamadas.
+- El decode va a 59,2 tok/s, más rápido que en C4 porque sus llamadas llevan contextos más cortos.
+
+**Consecuencia:** en C4 lo que más pesa es generar tokens. En C5 lo que más pesa es la recuperación, y dentro de ella el reranker en CPU.
+
+## Resultados en B
+
+### Pruebas 1, 3 y 6: base, reranker por lotes y prefijo compartido (C5, 5 preguntas)
+
+Etiquetas `B-t4-lt-base`, `B-t4-lt-rerankbatch` (`perf-b/retrieval-gpu`, con `RERANK_BATCH_SIZE` por defecto) y `B-t4-lt-prefix` (`perf-b/prompt-prefix-cache`, con `RESEARCH_SHARED_EVIDENCE_PREFIX=true`).
+
+| Métrica | base | rerankbatch | prefix |
+|---|---|---|---|
+| Latencia mediana | 65,6 s | 58,0 s (−12 %) | **55,3 s (−16 %)** |
+| Latencia p95 | 114,4 s | 106,9 s (−7 %) | 107,0 s (−6 %) |
+| Recuperación / ejecución | 43,4 s | 39,7 s (−9 %) | 41,8 s |
+| Tiempo LLM / ejecución | 25,4 s | 24,7 s | **19,7 s (−23 %)** |
+| Llamadas LLM | 7,8 | 7,8 | 7,4 |
+| Tokens generados / ejecución | 1235 | 1228 | 962 |
+| Tokens de prompt / ejecución | 15 257 | 15 252 | 13 244 |
+| Decode (tok/s) | 59,2 | 59,4 | 60,0 |
+| Completitud | 1,000 | 1,000 | 1,000 |
+| Precisión de citas | 1,000 | 1,000 | 1,000 |
+| Respaldo, criterio corregido | 0,820 | 0,900 | 0,867 |
+| Respaldo, criterio del artículo | 0,669 | 0,695 | 0,638 |
+| Abstenciones | 0 | 0 | 0 |
+
+- **Reranker por lotes:**
+  - Más rápido en las 5 preguntas, sobre todo en la recuperación: −9 % de media, de 43,4 a 39,7 s.
+  - Los rankings y las respuestas casi no cambian (mismos tokens en 4 de 5).
+  - En el Mac no ganaba nada (−3 % en la recuperación). En el i7-2600 sí, porque allí el reranker pesa más.
+- **Prefijo compartido:**
+  - Verify y repair reutilizan la caché KV de la evidencia que ya leyó draft. El tiempo LLM baja un 23 %, sobre todo porque se generan menos tokens.
+  - El prefill era solo de 3–7 s por ejecución, así que lo que ahorra en la T4 es menor que en el Mac.
+  - La calidad se mantiene con el criterio corregido.
+- **Pendiente:** validarlos con 20 preguntas en C5. Con 5 preguntas, la diferencia entre −12 % y −16 % está dentro del ruido.
+
+### Pruebas 4 y 5: arreglos del revisor y un solo intento (C4)
+
+Rama `perf-b/first-draft-citations`:
+- **fdc-fix** activa `EVIDENCE_NUMBER_NORMALIZATION`, `EVIDENCE_CHECK_PARENT_TEXT` y `EVIDENCE_ROBUST_SENTENCE_SPLIT`;
+- **fdc-fix-1call** añade `DIRECT_RAG_MAX_ATTEMPTS=1`.
+
+**Cribado con 5 preguntas** (`B-t4-lt-*`):
+
+| Métrica | base | fdc-fix | fdc-fix-1call |
+|---|---|---|---|
+| Latencia mediana | 49,9 s | 45,1 s (−10 %) | **30,3 s (−39 %)** |
+| Latencia p95 | 71,0 s | 71,4 s | 42,1 s (−41 %) |
+| Tiempo LLM / ejecución | 32,2 s | 31,7 s | 12,6 s (−61 %) |
+| Tokens generados / ejecución | 1541 | 1514 | 667 |
+| Decode (tok/s) | 52,5 | 52,4 | 53,1 |
+| Completitud | 1,000 | 1,000 | 1,000 |
+| Respaldo, criterio corregido | 1,00 | 1,00 | 1,00 |
+| Respaldo, criterio del artículo | 0,800 | 0,645 | 0,611 |
+
+En las 15 respuestas aparecen los datos de la columna `reference`; se revisaron una por una.
+
+**Validación con 20 preguntas** (`B-t4-lt20-*`):
+
+| Métrica | base | fdc-fix | fdc-fix-1call |
+|---|---|---|---|
+| Latencia mediana | 51,3 s | 55,6 s (+9 %) | **36,2 s (−29 %)** |
+| Latencia p95 | 75,4 s | 73,2 s | **48,9 s (−35 %)** |
+| Llamadas LLM | 2,00 | 1,95 | 1,00 |
+| Tiempo LLM / ejecución | 31,7 s | 31,8 s | 18,6 s (−41 %) |
+| Recuperación / ejecución | 14,2 s | 14,1 s | 13,8 s |
+| Tokens generados / ejecución | 1515 | 1522 | 834 |
+| Tokens de prompt / ejecución | 10 764 | 10 457 | 5320 |
+| Decode (tok/s) | 52,9 | 53,0 | 53,3 |
+| Completitud | 0,875 | 0,875 | 0,875 |
+| Precisión de citas | 1,000 | 1,000 | 1,000 |
+| Respaldo, criterio corregido | 0,900 | 0,900 | 0,895 |
+| Respaldo, criterio del artículo | 0,800 | 0,635 | 0,625 |
+| Abstenciones | 2 (q020, q034) | 2 | 2 |
+| Errores | 0 | 0 | 0 |
+
+- **1 intento** baja la latencia un 29 % sin perder calidad:
+  - es más rápido o igual en las 20 preguntas;
+  - la completitud es la misma en todas;
+  - el respaldo corregido solo baja en q041 (0,90).
+- **La ganancia no viene de generar más rápido:** el decode es el mismo (~53 tok/s). Viene de no hacer la segunda llamada, con lo que se generan 834 tokens en vez de 1515 y se procesa la mitad del prompt.
+- **q031:** en el Mac, el modo de 1 intento la fallaba ("siglo XIX" en vez de "época colonial"). En B, con 20 preguntas, la respuesta de 1 intento es correcta ("época de la Colonia… inicio del siglo XVI").
+- **Los arreglos solos no bajan la latencia:** el −10 % del cribado era ruido, y con 20 preguntas sale +9 %. Su utilidad es otra: evitan falsos positivos del revisor y hacen seguro el modo de 1 intento.
+- **Las abstenciones son de recuperación:** q020 y q034 se abstienen en todas las variantes, no por ningún cambio probado.
+- **Limitación:** con 20 preguntas la calidad se midió con las métricas automáticas. La revisión manual contra `reference` solo se hizo en el cribado de 5.
+
+### Prueba 7: caché KV en q8_0 y flash attention (C4, 20 preguntas)
+
+Variables de entorno del servidor, sin cambios en el código. Rama base.
+- **`B-t4-lt20-kvq8`:** `OLLAMA_FLASH_ATTENTION=1` y `OLLAMA_KV_CACHE_TYPE=q8_0`.
+- **`B-t4-lt20-fa`:** solo `OLLAMA_FLASH_ATTENTION=1`, con la caché en f16, para separar los dos efectos.
+- **Verificación:** con q8_0, el 4B ocupa 3154 MiB en vez de 3694 (540 MiB menos, lo esperado). `run_kvq8_b.sh` lo comprueba antes de correr.
+
+| Métrica | base | solo flash attention | flash attention + q8_0 |
+|---|---|---|---|
+| Decode (tok/s) | 52,9 | 52,9 | **42,0 (−21 %)** |
+| Latencia mediana | 51,3 s | 51,6 s | 59,2 s (+15 %) |
+| Latencia p95 | 75,4 s | 74,6 s | 97,4 s (+29 %) |
+| Tiempo LLM / ejecución | 31,7 s | 31,7 s | 41,6 s (+31 %) |
+| Prefill (tok/s) | 3514 | 3511 | 3370 |
+| Tokens generados / ejecución | 1515 | 1515 | 1616 |
+| Completitud | 0,875 | 0,875 | 0,875 |
+| Respaldo, criterio corregido | 0,900 | 0,900 | 0,900 |
+| Memoria del 4B (`num_ctx` 8192) | 3694 MiB | 3694 MiB | 3154 MiB |
+
+- **Flash attention ya estaba activa.** Con solo flash attention, las 20 respuestas son idénticas a la base, palabra por palabra, y la memoria es la misma.
+- **q8_0 frena el decode un 21 %** en todas las preguntas, de las más cortas a las más largas. En el Mac la caída fue del 19 %. Ahorrar lectura de memoria en la caché no compensa el coste de descuantizarla en cada token, con contextos de unos 5 mil tokens.
+- **La calidad no cambia,** aunque las respuestas ya no son idénticas: q8_0 altera un poco la generación (+7 % de tokens).
+- **Solo serviría para ahorrar memoria** (540 MiB), por ejemplo si un modelo mayor o un contexto más largo no cupieran en la GPU.
+
+### Embeddings en la Quadro P2200 (medición previa)
+
+Con `measure_embeddings.py` se midió cuánto pesan los embeddings antes de preparar una rama que los sirviera desde la Quadro.
+
+| Medición | Resultado |
+|---|---|
+| Un `embed_query` suelto (T4) | 80,6 ms de mediana, 102,5 ms de p95 |
+| RTT de red al servidor | 5,6 ms |
+| C4 (3 preguntas) | 1 embedding por pregunta: 0,24 s de 112 s, **0,2 %** de la latencia |
+| C5 (3 preguntas) | 2–9 embeddings por pregunta: 1,32 s de 212 s, **0,6 %** de la latencia |
+
+**Conclusión:** no vale la pena. Aunque fueran instantáneos, se ganarían de 0,1 a 0,7 s por pregunta, dentro del ruido. Además, la P2200 es más lenta que la T4, y Ollama no permite fijar un modelo a una GPU: haría falta una segunda instancia (`CUDA_VISIBLE_DEVICES`, otro puerto) y código nuevo para una URL de embeddings separada. La rama `perf-b/embeddings-gpu` no se creó.
+
+### Pendientes en B
+
+| # | Prueba | Estado |
+|---|---|---|
+| 2 | Reranker en la T4 por HTTP (`perf-b/retrieval-gpu`, `RERANKER_BACKEND=http`) | Sin hacer. Es la que más podría ganar en C5, donde la recuperación es ~2/3 del tiempo. Requiere servir el mismo cross-encoder en el servidor (TEI o Infinity). |
+| — | Prefijo compartido y reranker por lotes con 20 preguntas en C5 | Sin hacer. Solo hay cribado con 5. |
+| 8 | `llama-server` en la T4 | No portado. En el Mac no aportó velocidad y el n-gram especulativo casi no acertó. |
+
+## Resultados en A (Mac M1 8 GB), resumen
+
+Ollama 0.40.18, 5 preguntas, ramas `perf/*` sobre `d3a9940`. Detalle en `README.md` y `evidencia_mac/`.
+
+| Prueba | Resultado | Veredicto |
+|---|---|---|
+| Caché KV q8_0 | decode de 15,5 a 12,5 tok/s, latencia +14 % | ❌ |
+| Arreglos del revisor | 138 s frente a 146 s, sin falsos positivos numéricos | ✅ como requisito del modo de 1 intento |
+| Arreglos + 1 intento | 65 s frente a 146 s (−55 %); 4/5 correctas (q031) | ⚠️ en A; ✅ en B con 20 preguntas |
+| Normalización + 1 intento, sin los demás arreglos | 91 s; 2/5 correctas | ❌ la poda rompía respuestas |
+| Prefijo compartido (C5) | 84 s frente a 98 s (−15 %); el prefill de verify baja de 55 a 14 s | ✅ |
+| Reranker por lotes (C5) | sin cambio (recuperación −3 %) | ➖ pensado para B |
+| `llama-server` con el mismo GGUF | 139 s frente a 146 s, respuestas idénticas | ➖ |
+| + decodificación especulativa n-gram | aceptación del 8,7 %, decode sin cambio | ❌ |
+| Keep-alive del resumidor | recargar el modelo tras una ingesta cuesta ~1 s | ✅ en A; no aplica a B |
+
+## Conclusiones
+
+1. **Lo que más baja la latencia es generar menos tokens, no generarlos más rápido.** El decode estuvo en ~53 tok/s (C4) y ~59–60 tok/s (C5) en todas las variantes de código. Las mejoras vinieron de evitar llamadas y tokens: 1 intento (−29 % con 20 preguntas) y prefijo compartido (−23 % de tiempo LLM en C5).
+2. **Ninguna prueba subió el decode.** La única que lo cambió, q8_0, lo bajó. En la T4, con el 4B y Ollama 0.33.0, el decode está cerca de lo que da este motor: unos 53 tok/s frente a un techo teórico de ~125 tok/s, que es el ancho de banda (320 GB/s) entre los ~2,5 GB de pesos.
+3. **Flash attention ya viene activa** en esta versión de Ollama sobre la T4. No hay que configurar nada, y forzarla no cambia ni una respuesta.
+4. **La recuperación es el siguiente cuello de botella:** ~14 s por pregunta en C4 y ~40 s en C5. El reranker por lotes ya rasca un 9 %, y llevarlo a la GPU (prueba 2) es lo que más puede ganar en C5.
+5. **Los embeddings no importan** (0,2–0,6 % de la latencia). La Quadro no aporta.
+6. **Para medir la calidad de variantes que reescriben menos hace falta el criterio corregido.** Con el del artículo, el modo de 1 intento parece perder respaldo (0,80 → 0,63), pero contra el pasaje que vio el modelo está igual (0,90 → 0,895).
+7. **Comparar solo con una base del mismo día:** entre sesiones, la latencia absoluta cambió más del doble con el mismo código.
+
+## Qué funcionó y qué no
+
+✅ mejora · ➖ sin efecto apreciable · ❌ empeora · ⏳ sin medir en B
+
+| Cambio | Cómo se activa | Latencia (tiempo) | Decode (tok/s) | Calidad | Recomendación |
+|---|---|---|---|---|---|
+| **Arreglos del revisor + 1 intento** | `perf-b/first-draft-citations` con los tres `EVIDENCE_*=true` y `DIRECT_RAG_MAX_ATTEMPTS=1` | ✅ C4 −29 % mediana, −35 % p95 (20 preguntas) | ➖ 53,3 frente a 52,9 | ✅ igual: completitud 0,875, respaldo corregido 0,895 frente a 0,900 | **Activar** en C4 |
+| **Prefijo de evidencia compartido** | `perf-b/prompt-prefix-cache` con `RESEARCH_SHARED_EVIDENCE_PREFIX=true` | ✅ C5 −16 % mediana, −23 % tiempo LLM (5 preguntas) | ➖ 60,0 frente a 59,2 | ✅ igual: completitud 1,00, respaldo corregido 0,867 frente a 0,820 | **Activar** en C5; validar con 20 |
+| **Reranker por lotes en CPU** | `perf-b/retrieval-gpu` (`RERANK_BATCH_SIZE`) | ✅ C5 −12 % mediana, −9 % recuperación (5 preguntas) | ➖ | ✅ igual | **Activar**; validar con 20 |
+| Arreglos del revisor solos | los tres `EVIDENCE_*=true` | ➖ +9 % con 20 preguntas (ruido) | ➖ | ✅ menos falsos positivos | Activar como requisito del modo de 1 intento, no por velocidad |
+| Flash attention | `OLLAMA_FLASH_ATTENTION=1` (servidor) | ➖ 51,6 frente a 51,3 s | ➖ 52,9 | ✅ respuestas idénticas | Nada que hacer: ya activa en 0.33.0 |
+| Caché KV q8_0 | `OLLAMA_KV_CACHE_TYPE=q8_0` (servidor) | ❌ +15 % mediana, +29 % p95 | ❌ −21 % (42,0) | ➖ igual | **No usar**; solo si falta VRAM |
+| Keep-alive del modelo | `OLLAMA_KEEP_ALIVE=30m` (`.env` de B); `perf/summarizer-keep-alive` en A | ⏳ en B. En A evita ~1 s de recarga tras cada ingesta | ➖ | ➖ | En B ya está bien: el resumidor de `874b552` usa `OLLAMA_KEEP_ALIVE` y no descarga el modelo. Tras 30 min sin uso, la primera pregunta paga la carga |
+| Embeddings en la Quadro P2200 | segunda instancia de Ollama (no implementado) | ➖ como mucho −0,2–0,6 % | ➖ | ➖ | **No hacer** |
+| `llama-server` (mismo GGUF) | `perf/llm-backend-llamacpp` (no portado a B) | ⏳ en B; ➖ en A (−5 %) | ⏳ en B; ➖ en A | ✅ idénticas en A | No prioritario |
+| Decodificación especulativa n-gram | `llama-server` con n-gram | ⏳ en B; ➖ en A | ❌ en A: aceptación del 8,7 % | ➖ | No prioritario |
+| Reranker en la T4 por HTTP | `RERANKER_BACKEND=http` (prueba 2) | ⏳ | ➖ (no toca el LLM) | ⏳ mismos rankings si se sirve el mismo modelo | **Siguiente prueba** para C5 |
+
+**En resumen:** para bajar el tiempo sin tocar la calidad, en B se activa el modo de 1 intento con los arreglos del revisor (C4), el prefijo compartido (C5) y el reranker por lotes. El servidor se deja como está: flash attention ya activa y la caché KV en f16. Ninguna prueba subió el decode. Para subirlo de verdad haría falta cambiar de modelo o de cuantización de pesos, o pasar a un motor con decodificación especulativa por modelo borrador, y ninguna de esas opciones se ha probado.
