@@ -45,10 +45,18 @@ Compruébalos con `llama-server --help`, porque las versiones antiguas usaban
 **Mac M1 8 GB:**
 
 ```bash
-llama-server -m <ruta-al-gguf> -c 8192 -ngl all -np 1 -fa on -ctk q8_0 -ctv q8_0 \
+llama-server -m <ruta-al-gguf> -c 8192 -ngl all -np 1 -fa on \
   --jinja --metrics --port 8080 \
   --spec-type ngram-simple --spec-draft-n-max 16
 ```
+
+En el Mac deja el KV cache en f16, sin `-ctk`/`-ctv`, porque `q8_0` medido allí bajó el decode un 20 %.
+
+Medido el 2026-12-03 con el `llama-server` que trae Ollama 0.40.18 (`/Applications/Ollama.app/Contents/Resources/llama-server`) y 5 preguntas en C4:
+- `llama-server` da las mismas respuestas que Ollama, a la misma velocidad (16,1 tok/s).
+- `ngram-simple` aceptó solo el 8,7 % de los tokens propuestos (178/2.054), así que el decode no cambió (16,0 tok/s). El modelo parafrasea en español fuentes que a menudo están en inglés, y casi no copia texto literal del prompt.
+
+Evidencia: `backend/evaluation/paper/latency_tests/` en `perf/latency-bench` (`A-mac-llama-base`, `A-mac-llama-ngram`).
 
 **Servidor Windows con la T4** (accesible desde el cliente ATLAS):
 
@@ -67,7 +75,7 @@ cargado a la vez en la misma GPU.
 | `-c 8192` | Igual que `LLM_CONTEXT_WINDOW`. Con este backend el contexto lo fija el servidor: el backend no envía `num_ctx`. |
 | `-ngl all` | Todas las capas en GPU. Con offloading la latencia empeora. |
 | `-np 1` | Un slot: un usuario a la vez y todo el contexto para él. |
-| `-fa on -ctk q8_0 -ctv q8_0` | Flash attention y KV cache en 8 bits. Ver `docs/OLLAMA_RENDIMIENTO.md`. No uses `q4_0`. |
+| `-fa on -ctk q8_0 -ctv q8_0` | Flash attention y KV cache en 8 bits (solo en la T4; en el Mac, f16). Ver `docs/OLLAMA_RENDIMIENTO.md`. No uses `q4_0`. |
 | `--spec-type ngram-simple` | Prompt lookup sin modelo borrador. Busca los últimos `--spec-ngram-simple-size-n` tokens (12 por defecto) en el historial y propone lo que seguía. |
 | `--spec-draft-n-max 16` | Tokens propuestos como máximo por paso. |
 
