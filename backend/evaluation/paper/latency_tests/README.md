@@ -6,6 +6,8 @@ Pruebas rápidas de las ramas `perf/*`. Cada prueba corre la ablación de siempr
 |---|---|
 | `subset5.jsonl` | Las 5 preguntas: q005, q014, q017, q031 y q036, una por dominio. Sus 5 PDFs están en `evidencia_mac/corpus_5pdf.csv`. |
 | `run_branch_test.sh` | Corre el subconjunto contra cualquier rama, en un *worktree* temporal. No cambia la rama del checkout principal. |
+| `preflight_b.sh` | Comprobación previa de la configuración B: Ollama, modelos, VRAM, dimensión de embeddings, índice y ramas. No cambia nada. |
+| `run_all_b.sh` | Corre `preflight_b.sh` y luego, en orden, las pruebas de B con el 4B que no cambian el servidor; al final, el informe. |
 | `evidencia_mac/` | Resultados brutos de la configuración A (`runs.jsonl`, `run_meta.json`, `env.txt` con las variables usadas) e informes `informe_C4.md` / `informe_C5.md`. |
 
 Son 5 preguntas y una sola repetición, así que las cifras sirven para descartar o priorizar, no para el paper. Lo que se decida se valida después con el subconjunto de 20 preguntas (`06_latency_bench.py`).
@@ -97,6 +99,26 @@ El script:
 - con `EXPECT_OLLAMA` definido, pasa `--expect-ollama` a `03_run_ablation.py`: no arranca, o se detiene a mitad, si el servidor reporta otra versión.
 
 Si una corrida se corta (Ctrl+C, error, terminal cerrada), lo ya registrado se conserva: al relanzarla con la misma etiqueta continúa donde se quedó.
+
+### Corrida automática con el modelo 4B
+
+Con la preparación hecha y el servidor encendido, primero libera la VRAM en Windows (`ollama stop gemma3:12b` y `ollama stop qwen3:14b-q4_K_M`). Después, en el Zorin y desde el checkout del repo:
+
+```bash
+tmux new -s lat
+~/atlas-latency/preflight_b.sh
+~/atlas-latency/run_all_b.sh 2>&1 | tee -a ~/atlas-latency/run_all_b.log
+```
+
+`preflight_b.sh` termina con «Todo listo.» y código 0 si todo está en orden. Comprueba:
+- en el servidor: Ollama 0.33.0, el 4B y `qwen3-embedding:0.6b` descargados, ningún otro modelo ocupando VRAM, embeddings de 1024 dimensiones, el 4B al 100 % en GPU con `num_ctx` 8192, y el RTT;
+- en el cliente: PostgreSQL, los 20 documentos de `atlas-eval-b`, el virtualenv, el subconjunto, las ramas y si estás dentro de tmux.
+
+`run_all_b.sh` fija `EVAL_USER=atlas-eval-b@eval.test`, `EXPECT_OLLAMA=0.33.0` y `LLM_MODEL=qwen3:4b-instruct-2507-q4_K_M`, y corre las pruebas 1, 3, 4, 5 y 6 (unos 80 min). Al terminar:
+- cuenta las ejecuciones con error;
+- escribe `informe_B_C4.md` e `informe_B_C5.md` junto al script.
+
+Es reanudable: relánzalo con el mismo comando. Las pruebas 2 y 7 cambian el servidor y se lanzan a mano.
 
 ### Pruebas, en orden de prioridad para B
 
