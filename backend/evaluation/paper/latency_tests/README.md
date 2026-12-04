@@ -63,7 +63,7 @@ En C5 las tres variantes fallan las mismas dos preguntas, así que el fallo est�
 - **n-gram:** el modelo responde en español sobre fuentes que a menudo están en inglés y parafrasea. El n-gram solo acelera cuando la respuesta copia texto literal del prompt, así que casi no acierta.
 - **Summarizer keep-alive:** recargar el modelo después de una ingesta cuesta unos 1 s. Medido aparte con la API de Ollama; no tiene etiqueta.
 
-## Resultados en la configuración B (Zorin + Tesla T4, 2026-12-03)
+## Resultados en la configuración B (Zorin + Tesla T4, 2026-12-03/04)
 
 Ollama 0.33.0 en el servidor Windows con `qwen3:4b-instruct-2507-q4_K_M` al 100 % en GPU (`num_ctx` 8192); ATLAS, PostgreSQL y el reranker en el cliente Zorin (i7-2600, sin GPU); índice `atlas-eval-b`. Cada variante se compara con una base del mismo día: las cifras no son comparables con `B-t4-4b` del paper. Datos brutos en `evidencia_b/`; detalle en [`RESULTADOS.md`](RESULTADOS.md).
 
@@ -89,7 +89,20 @@ El cribado con 5 preguntas (`B-t4-lt-base`, `B-t4-lt-fdc-fix`, `B-t4-lt-fdc-fix-
 | `B-t4-lt-rerankbatch` | reranker por lotes (CPU) | 58,0 s | 39,7 s | 24,7 s | 59,4 tok/s | 1,00 | 0,900 | ✅ −12 %; aquí sí ayuda, el reranker pesa más en el i7-2600 |
 | `B-t4-lt-prefix` | prefijo de evidencia compartido | **55,3 s** | 41,8 s | **19,7 s** | 60,0 tok/s | 1,00 | 0,867 | ✅ −16 %, tiempo LLM −23 % |
 
-Falta validarlos con 20 preguntas.
+Falta validarlos con 20 preguntas: lo hace la prueba 9, abajo.
+
+### Todo junto (prueba 9, `perf-b/combined`), 20 preguntas, 2026-12-04
+
+Los tres arreglos del revisor, 1 intento en C4, prefijo compartido en C5 y reranker por lotes, contra una base del mismo día (`B-t4-cmb-base`).
+
+| Condición | Etiqueta | Mediana | p95 | Tiempo LLM | Recuperación | Decode | Completitud | Respaldo | Veredicto |
+|---|---|---|---|---|---|---|---|---|---|
+| C4 | `B-t4-cmb-base` | 50,9 s | 80,1 s | 33,8 s | 13,7 s | 53,1 tok/s | 0,775 | 0,900 | referencia |
+| C4 | `B-t4-cmb` | **35,0 s** | **48,0 s** | 17,3 s | 13,8 s | 53,6 tok/s | 0,825 | 0,895 | ✅ −31 % mediana, −40 % p95 |
+| C5 | `B-t4-cmb-base` | 100,2 s | 170,2 s | 31,6 s | 71,1 s | 58,8 tok/s | 0,750 | 0,783 | referencia |
+| C5 | `B-t4-cmb` | **91,5 s** | 162,3 s | 27,9 s | 67,3 s | 59,3 tok/s | 0,700 | 0,825 | ✅ −9 % mediana; −1 pregunta de completitud (q046) |
+
+En C4 repite el resultado de 1 intento. En C5 gana menos que con 5 preguntas porque estas 20 pasan más tiempo recuperando (71 s), y eso solo baja un 5 %. La pregunta que pierde C4 (q034) ya se abstenía en las corridas del día anterior. Detalle en [`RESULTADOS.md`](RESULTADOS.md#prueba-9-los-cambios-que-funcionaron-juntos-c4-y-c5-20-preguntas).
 
 ### Embeddings en la Quadro P2200
 
@@ -101,7 +114,8 @@ Medido con `measure_embeddings.py` antes de preparar una rama: un `embed_query` 
 - **KV q8_0 y flash attention:** Ollama 0.33.0 ya activa flash attention en la T4 (forzarla no cambia ni una respuesta ni la memoria). Toda la caída es de q8_0: igual que en Metal, descuantizar la caché en cada token cuesta más de lo que ahorra con ~5 mil tokens de contexto. Solo serviría para ahorrar VRAM (540 MiB).
 - **Ninguna prueba subió el decode:** todas las mejoras vienen de generar menos tokens o recuperar más rápido.
 - **Abstenciones:** q020 y q034 se abstienen en todas las variantes de C4; es un problema de recuperación.
-- **Siguiente cuello de botella:** la recuperación (~14 s por pregunta en C4, ~40 s en C5). La prueba 2 (reranker en la T4 por HTTP) es la que más puede ganar.
+- **Combinados no se estorban:** cada cambio toca una parte distinta (llamadas de C4, prefill de C5, reranker), y juntos dan lo mismo que por separado en C4.
+- **Siguiente cuello de botella:** la recuperación (~14 s por pregunta en C4, de 40 a 70 s en C5). La prueba 2 (reranker en la T4 por HTTP) es la que más puede ganar.
 
 ## Repetir en la configuración B (cliente Zorin + servidor Windows con la T4)
 
