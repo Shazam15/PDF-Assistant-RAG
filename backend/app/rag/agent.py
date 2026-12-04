@@ -22,6 +22,7 @@ from app.rag.retriever import ResearchBrief, ResearchPlan, build_research_plan, 
 from app.rag.research_agent import ResearchDependencies, run_research_agent, stream_research_agent
 from app.rag.graph_retriever import get_entity_context
 from app.rag.llm_client import create_chat_ollama
+from app.rag.numbers import normalized_numbers
 from app.rag.prompts import AGENT_SYSTEM_PROMPT, RAG_PROMPT_TEMPLATE
 from app.exceptions import ExternalServiceException
 from app.rag.security import MALFORMED_OUTPUT_MESSAGE, OutputParserError, parse_agent_output
@@ -870,6 +871,57 @@ def _nli_scores(premise: str, hypothesis: str) -> Optional[Dict[str, float]]:
         return None
 
 
+# Tokens that end in a period without ending the sentence: genus abbreviations
+# ("Ae.", "Cx."), initials, and common bibliographic or Spanish abbreviations.
+_NON_TERMINAL_ABBREVIATIONS = {
+    "al", "approx", "aprox", "ca", "cap", "cf", "dr", "dra", "ed", "eds", "eq", "fig", "figs",
+    "ing", "lic", "no", "nº", "núm", "op", "p", "pp", "prof", "sr", "sra", "srta", "tab",
+    "vol", "vols", "vs",
+}
+_SENTENCE_BOUNDARY_RE = re.compile(r"[.!?](?=\s+)")
+
+
+def _split_sentences(text: str) -> List[str]:
+    """Split a line into sentences; the paper splitter unless the robust one is on."""
+    if not settings.EVIDENCE_ROBUST_SENTENCE_SPLIT:
+        return [part for part in re.split(r"(?<=[.!?])\s+", text) if part.strip()]
+    sentences: List[str] = []
+    start = 0
+    for match in _SENTENCE_BOUNDARY_RE.finditer(text):
+        end = match.end()
+        candidate = text[start:end]
+        following = text[end:].lstrip()
+        if not following:
+            continue
+        if match.group() == ".":
+            word = re.search(r"([^\W\d_]+)\.$", candidate)
+            token = word.group(1) if word else ""
+            if token and (
+                token.lower() in _NON_TERMINAL_ABBREVIATIONS
+                or len(token) == 1
+                or (len(token) == 2 and token[0].isupper() and token[1].islower())
+            ):
+                continue
+        # A sentence never starts in lowercase, and a quote opened before the
+        # boundary has to close before the sentence can end.
+        next_char = following.lstrip("*_([«“\"'")[:1]
+        if next_char.islower():
+            continue
+        rest = text[end:]
+        if (
+            (candidate.count('"') % 2 and '"' in rest)
+            or (candidate.count("“") > candidate.count("”") and "”" in rest)
+            or (candidate.count("«") > candidate.count("»") and "»" in rest)
+        ):
+            continue
+        sentences.append(candidate.strip())
+        start = end
+    tail = text[start:].strip()
+    if tail:
+        sentences.append(tail)
+    return [sentence for sentence in sentences if sentence]
+
+
 def _answer_sentences(answer: str) -> List[str]:
     sentences: List[str] = []
     for line in (answer or "").splitlines():
@@ -878,7 +930,7 @@ def _answer_sentences(answer: str) -> List[str]:
             continue
         if re.match(r"^(?:keywords?|palabras clave|fuentes consultadas)\s*:", cleaned, re.IGNORECASE):
             continue
-        sentences.extend(part.strip() for part in re.split(r"(?<=[.!?])\s+", cleaned) if part.strip())
+        sentences.extend(part.strip() for part in _split_sentences(cleaned) if part.strip())
     return sentences
 
 
@@ -905,7 +957,13 @@ def _claim_support_issue(
     verify_entailment: bool,
     nli_stats: Optional[List[Dict[str, float]]] = None,
 ) -> Optional[str]:
-    unsupported_numbers = _numeric_tokens(claim) - _numeric_tokens(premise)
+    if settings.EVIDENCE_NUMBER_NORMALIZATION:
+        premise_values: set[str] = set().union(*normalized_numbers(premise))
+        unsupported_numbers = {
+            min(readings) for readings in normalized_numbers(claim) if not readings & premise_values
+        }
+    else:
+        unsupported_numbers = _numeric_tokens(claim) - _numeric_tokens(premise)
     if unsupported_numbers:
         return "valores no presentes en la evidencia: " + ", ".join(sorted(unsupported_numbers))
     if not verify_entailment:
@@ -935,10 +993,14 @@ def _source_support_texts(
         for source in sources
         if source.get("source_id")
     }
+    use_parent = settings.EVIDENCE_CHECK_PARENT_TEXT
     for chunk in evidence_chunks or []:
         source_id = str(chunk.get("source_id") or "")
         if source_id:
-            texts[source_id] = str(chunk.get("text") or chunk.get("snippet") or texts.get(source_id, ""))
+            parent = (chunk.get("context_text") or chunk.get("parent_text")) if use_parent else None
+            texts[source_id] = str(
+                parent or chunk.get("text") or chunk.get("snippet") or texts.get(source_id, "")
+            )
     return texts
 
 
@@ -1017,7 +1079,7 @@ def _prune_unsupported_claims(
         prefix = prefix_match.group(1) if prefix_match else ""
         body = line[len(prefix):].strip() if prefix else stripped
         kept_sentences = []
-        for sentence in re.split(r"(?<=[.!?])\s+", body):
+        for sentence in _split_sentences(body):
             sentence = sentence.strip()
             if not sentence:
                 continue
@@ -1298,7 +1360,7 @@ def _generate_grounded_selected_document_answer(
     revision_issues: List[str] = []
     best_answer = ""
 
-    for attempt in range(2):
+    for attempt in range(_direct_rag_attempts()):
         attempt_prompt = prompt
         if attempt:
             attempt_prompt += (
@@ -1642,6 +1704,10 @@ def _validate_or_regenerate_agent_answer(
     )
 
 
+def _direct_rag_attempts() -> int:
+    return max(1, min(2, int(getattr(settings, "DIRECT_RAG_MAX_ATTEMPTS", 2) or 2)))
+
+
 def _generate_direct_document_answer(
     question: str,
     user_id: str,
@@ -1685,7 +1751,7 @@ def _generate_direct_document_answer(
         prompt += f"\n\n{coverage_guide}"
     revision_issues: List[str] = []
     best_answer = ""
-    for attempt in range(2):
+    for attempt in range(_direct_rag_attempts()):
         attempt_prompt = prompt
         if attempt:
             attempt_prompt += (

@@ -7,7 +7,7 @@ import secrets
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import ConfigDict, model_validator
+from pydantic import ConfigDict, Field, model_validator
 from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
@@ -218,6 +218,23 @@ class Settings(BaseSettings):
     NLI_MODEL: str = "MoritzLaurer/multilingual-MiniLMv2-L6-mnli-xnli"
     NLI_ENTAILMENT_THRESHOLD: float = 0.65
     NLI_VERIFIER_VERSION: str = "multilingual-nli-v1"
+    # Numeric check of the evidence review. False = paper behaviour: a lexical
+    # token that reads "2016 con" as "2016con" and flags correct claims, forcing
+    # a rewrite. True = compare normalised values (app/rag/numbers.py).
+    EVIDENCE_NUMBER_NORMALIZATION: bool = False
+    # Synthesis attempts on simple_rag / scoped_rag before pruning (paper: 2).
+    # 1 skips the rewrite and goes straight to pruning.
+    DIRECT_RAG_MAX_ATTEMPTS: int = Field(default=2, ge=1, le=2)
+    # Text the evidence review checks a cited claim against. False = paper
+    # behaviour: the child chunk, although the model wrote from the wider parent
+    # passage (context_text), so values visible to the model read as missing.
+    # True = the same passage the model saw.
+    EVIDENCE_CHECK_PARENT_TEXT: bool = False
+    # Sentence splitting for the evidence review and pruning. False = paper
+    # behaviour: split after every ". ", which breaks "Ae. albopictus" or a
+    # quoted passage and leaves fragments such as "albopictus* ...". True = keep
+    # abbreviations, lowercase continuations and open quotes inside the sentence.
+    EVIDENCE_ROBUST_SENTENCE_SPLIT: bool = False
     # ── Vision / Image captioning ─────────────────────
     VISION_PROVIDER: str | None = None  # e.g. 'openai'
     VISION_MODEL: str | None = None
