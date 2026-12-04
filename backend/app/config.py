@@ -235,6 +235,11 @@ class Settings(BaseSettings):
     # quoted passage and leaves fragments such as "albopictus* ...". True = keep
     # abbreviations, lowercase continuations and open quotes inside the sentence.
     EVIDENCE_ROBUST_SENTENCE_SPLIT: bool = False
+    # True: research draft, claim audit and repair start with the same evidence
+    # block, so Ollama/llama.cpp reuse its KV cache instead of re-reading ~2-3k
+    # prompt tokens per call (large on CPU/Metal prefill). Off by default so the
+    # paper's prompt layout stays the default.
+    RESEARCH_SHARED_EVIDENCE_PREFIX: bool = False
     # ── Vision / Image captioning ─────────────────────
     VISION_PROVIDER: str | None = None  # e.g. 'openai'
     VISION_MODEL: str | None = None
