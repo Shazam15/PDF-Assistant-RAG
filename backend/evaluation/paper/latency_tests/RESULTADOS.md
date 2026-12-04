@@ -63,7 +63,7 @@ Repetir cada variante 3 veces o más, intercalar base y variante (o aleatorizar 
 
 - **Cliente (Zorin):** i7-2600, 4 núcleos, sin GPU. Corre ATLAS, PostgreSQL con pgvector (`pdf_rag_postgres`) y el reranker `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` en CPU.
 - **Servidor (Windows):** Xeon 6258R, Tesla T4 de 15 GB (más una Quadro P2200 de 5 GB sin usar). Corre Ollama 0.33.0, lanzado a mano con `C:\ollama-0.33.0\ollama.exe serve`.
-- **Modelos:** `qwen3:4b-instruct-2507-q4_K_M` (100 % en GPU, `num_ctx` 8192) y embeddings `qwen3-embedding:0.6b` (1024 dimensiones).
+- **Modelos:** `qwen3:4b-instruct-2507-q4_K_M` (100 % en GPU, `num_ctx` 8192; el 14B `qwen3:14b-q4_K_M`, también al 100 %, solo en la prueba 10) y embeddings `qwen3-embedding:0.6b` (1024 dimensiones).
 - **Índice:** usuario `atlas-eval-b@eval.test`, 20 documentos y 796 fragmentos. No usar `atlas-eval`.
 - **Versión de Ollama:** fijada en 0.33.0, porque con 0.34.4 `research_rag` se abstiene. Los scripts se detienen si cambia (`EXPECT_OLLAMA`).
 - **Flash attention:** Ollama 0.33.0 ya la activa sola en la T4. Se comprobó en la prueba 7: forzarla da respuestas idénticas a la base.
@@ -219,6 +219,42 @@ Rama `perf-b/combined` (`17bb00a`): `874b552` + `perf-b/retrieval-gpu` + `first-
 - **El decode no cambia** (53,1 → 53,6 en C4; 58,8 → 59,3 en C5), como se esperaba: ningún cambio toca el modelo ni el servidor.
 - **Los efectos no se anulan entre sí:** cada cambio actúa en una parte distinta (llamadas de C4, prefill de C5, reranker) y combinados dan lo mismo que por separado en C4 y algo menos en C5.
 
+### Prueba 10: la combinada con el 14B (C4 y C5, 20 preguntas)
+
+La misma prueba 9 con `qwen3:14b-q4_K_M`: `MODEL=qwen3:14b-q4_K_M run_combined_b.sh`, etiquetas `B-t4-14b-cmb-base` y `B-t4-14b-cmb`, base del mismo día. El 14B ocupa 9983 MiB con `num_ctx` 8192 y está al 100 % en GPU. La caché KV se comprobó en f16 con el 4B como referencia (es un ajuste del servidor) y después se descargó el 4B. 0 errores en las 80 ejecuciones.
+
+| Métrica | C4 base | C4 combinada | C5 base | C5 combinada |
+|---|---|---|---|---|
+| Latencia mediana | 60,0 s | **51,9 s (−13 %)** | 182,3 s | **167,4 s (−8 %)** |
+| Latencia p95 | 95,0 s | 60,4 s (−36 %) | 264,1 s | 275,7 s (+4 %) |
+| Llamadas LLM / ejecución | 1,85 | 1,00 | 6,80 | 6,55 |
+| Tiempo LLM / ejecución | 50,5 s | 32,9 s (−35 %) | 92,2 s | 94,1 s (+2 %) |
+| — prefill / decode | — | — | 17,4 / 74,7 s | 12,6 / 81,5 s |
+| Recuperación / ejecución | 13,9 s | 14,0 s | 84,9 s | 77,5 s (−9 %) |
+| Tokens generados / ejecución | 657 | 381 | 1235 | 1334 |
+| Decode (tok/s) | 16,1 | 16,2 | 16,5 | 16,4 |
+| Completitud | 0,775 | 0,825 | 0,550 | 0,625 |
+| Respaldo, criterio corregido | 1,000 | 1,000 | 0,651 | 0,690 |
+| Respaldo, criterio del artículo | 1,000 | 0,759 | 0,562 | 0,531 |
+| Abstenciones | 0 | 0 | 5 | 4 |
+
+- **El 14B genera 3,3 veces más lento que el 4B** (16 frente a 53–59 tok/s), y ningún cambio lo altera. Es lo esperable: lee unos 9 GB de pesos por token en vez de ~2,5 GB.
+- **En C4 el modo de 1 intento ahorra menos que con el 4B (−13 % frente a −31 %),** porque el 14B ya escribe mejor a la primera. La base resuelve el 15 % en una llamada y genera 657 tokens, frente a los 1623 del 4B. Aun así, el tiempo de LLM baja un 35 % y la p95 un 36 %. La calidad no empeora: respaldo corregido 1,00 en las dos y una pregunta más completa (q006).
+- **En C5 toda la ganancia es de la recuperación** (−9 %, el reranker por lotes). El prefijo compartido sí ahorra prefill (de 17,4 a 12,6 s), pero la combinada generó un 8 % más de tokens, y a 16 tok/s eso cuesta ~7 s de decode, que se comen el ahorro. Con el 4B el decode es tan rápido que esa diferencia no se notaba.
+- **La calidad en C5 mejora algo:** completitud de 0,550 a 0,625, respaldo corregido de 0,651 a 0,690 y una abstención menos. Son 1–2 preguntas de 20, dentro del ruido de una sola repetición.
+
+**14B frente a 4B, ambos con la rama combinada (pruebas 9 y 10):**
+
+| | 4B C4 | 14B C4 | 4B C5 | 14B C5 |
+|---|---|---|---|---|
+| Latencia mediana | **35,0 s** | 51,9 s | **91,5 s** | 167,4 s |
+| Decode (tok/s) | 53,6 | 16,2 | 59,3 | 16,4 |
+| Completitud | 0,825 | 0,825 | **0,700** | 0,625 |
+| Respaldo corregido | 0,895 | **1,000** | **0,825** | 0,690 |
+| Abstenciones | 2 | **0** | **0** | 4 |
+
+En C4 el 14B da respuestas mejor respaldadas y no se abstiene, a cambio de ~17 s más por pregunta (+48 %). En C5 el 4B es mejor en todo: casi la mitad de tiempo, más completitud, más respaldo y sin abstenciones. Las bases del 14B y del 4B se midieron en sesiones distintas del mismo día, así que la comparación entre modelos es orientativa.
+
 ### Embeddings en la Quadro P2200 (medición previa)
 
 Con `measure_embeddings.py` se midió cuánto pesan los embeddings antes de preparar una rama que los sirviera desde la Quadro.
@@ -265,6 +301,7 @@ Ollama 0.40.18, 5 preguntas, ramas `perf/*` sobre `d3a9940`. Detalle en `README.
 6. **Para medir la calidad de variantes que reescriben menos hace falta el criterio corregido.** Con el del artículo, el modo de 1 intento parece perder respaldo (0,80 → 0,63), pero contra el pasaje que vio el modelo está igual (0,90 → 0,895).
 7. **Comparar solo con una base del mismo día:** entre sesiones, la latencia absoluta cambió más del doble con el mismo código.
 8. **Los cambios se suman sin estorbarse (prueba 9):** juntos dan C4 −31 % y C5 −9 % con 20 preguntas, el decode igual y el respaldo corregido igual o mejor.
+9. **Con el 14B los cambios rinden menos (prueba 10):** C4 −13 % y C5 −8 %, sin perder calidad. Con un decode de 16 tok/s, cualquier token extra pesa tres veces más, y el 14B ya escribe más corto; ahorrar llamadas sigue funcionando, pero el prefijo compartido no compensa. Para este flujo, el 4B con la rama combinada es la mejor opción en C5; en C4 el 14B solo compensa si importa más el respaldo que el tiempo.
 
 ## Qué funcionó y qué no
 
@@ -273,6 +310,7 @@ Ollama 0.40.18, 5 preguntas, ramas `perf/*` sobre `d3a9940`. Detalle en `README.
 | Cambio | Cómo se activa | Latencia (tiempo) | Decode (tok/s) | Calidad | Recomendación |
 |---|---|---|---|---|---|
 | **Todo junto (`perf-b/combined`)** | los cinco interruptores de la prueba 9 | ✅ C4 −31 % mediana, −40 % p95; C5 −9 % mediana (20 preguntas) | ➖ 53,6 / 59,3 frente a 53,1 / 58,8 | ✅ respaldo corregido 0,895 frente a 0,900 (C4) y 0,825 frente a 0,783 (C5) | **Usar esta rama** |
+| Todo junto con el 14B | lo mismo con `qwen3:14b-q4_K_M` (prueba 10) | ✅ C4 −13 % mediana, −36 % p95; C5 −8 % mediana, todo de la recuperación | ➖ 16,2 / 16,4 frente a 16,1 / 16,5 | ✅ respaldo corregido 1,00 (C4) y 0,690 frente a 0,651 (C5) | Usar la rama también con el 14B; en C5 rinde más el 4B |
 | **Arreglos del revisor + 1 intento** | `perf-b/first-draft-citations` con los tres `EVIDENCE_*=true` y `DIRECT_RAG_MAX_ATTEMPTS=1` | ✅ C4 −29 % mediana, −35 % p95 (20 preguntas) | ➖ 53,3 frente a 52,9 | ✅ igual: completitud 0,875, respaldo corregido 0,895 frente a 0,900 | **Activar** en C4 |
 | **Prefijo de evidencia compartido** | `perf-b/prompt-prefix-cache` con `RESEARCH_SHARED_EVIDENCE_PREFIX=true` | ✅ C5 −16 % mediana, −23 % tiempo LLM (5 preguntas); junto al reranker, −9 % con 20 (prueba 9) | ➖ 60,0 frente a 59,2; 59,3 frente a 58,8 con 20 | ✅ respaldo corregido 0,867 frente a 0,820 (5); 0,825 frente a 0,783 (20); completitud −1 pregunta de 20 | **Activar** en C5 |
 | **Reranker por lotes en CPU** | `perf-b/retrieval-gpu` (`RERANK_BATCH_SIZE`) | ✅ C5 −12 % mediana, −9 % recuperación (5 preguntas); −5 % de recuperación con 20 (prueba 9) | ➖ | ✅ igual | **Activar** |
@@ -285,4 +323,4 @@ Ollama 0.40.18, 5 preguntas, ramas `perf/*` sobre `d3a9940`. Detalle en `README.
 | Decodificación especulativa n-gram | `llama-server` con n-gram | ⏳ en B; ➖ en A | ❌ en A: aceptación del 8,7 % | ➖ | No prioritario |
 | Reranker en la T4 por HTTP | `RERANKER_BACKEND=http` (prueba 2) | ⏳ | ➖ (no toca el LLM) | ⏳ mismos rankings si se sirve el mismo modelo | **Siguiente prueba** para C5 |
 
-**En resumen:** para bajar el tiempo sin tocar la calidad, en B se activa el modo de 1 intento con los arreglos del revisor (C4), el prefijo compartido (C5) y el reranker por lotes. Juntos están en `perf-b/combined` y se validaron con 20 preguntas (prueba 9): C4 de 51 a 35 s, C5 de 100 a 92 s. El servidor se deja como está: flash attention ya activa y la caché KV en f16. Ninguna prueba subió el decode. Para subirlo de verdad haría falta cambiar de modelo o de cuantización de pesos, o pasar a un motor con decodificación especulativa por modelo borrador, y ninguna de esas opciones se ha probado.
+**En resumen:** para bajar el tiempo sin tocar la calidad, en B se activa el modo de 1 intento con los arreglos del revisor (C4), el prefijo compartido (C5) y el reranker por lotes. Juntos están en `perf-b/combined` y se validaron con 20 preguntas (prueba 9): C4 de 51 a 35 s, C5 de 100 a 92 s. Con el 14B también mejora (C4 de 60 a 52 s, C5 de 182 a 167 s), pero menos, y el 4B sigue siendo más rápido y, en C5, mejor (prueba 10). El servidor se deja como está: flash attention ya activa y la caché KV en f16. Ninguna prueba subió el decode. Para subirlo de verdad haría falta cambiar de modelo o de cuantización de pesos, o pasar a un motor con decodificación especulativa por modelo borrador, y ninguna de esas opciones se ha probado.

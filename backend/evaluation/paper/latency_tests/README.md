@@ -15,7 +15,7 @@ Resultados: [configuración A](#resultados-en-la-configuración-a-mac-m1-8-gb-20
 | `subset20.jsonl` | Las 20 preguntas de validación (igual que `../latency_subset.jsonl`). |
 | `run_val20_b.sh` | Validación con 20 preguntas en C4: base, arreglos del revisor y arreglos + 1 intento. |
 | `run_kvq8_b.sh` | Prueba 7 (caché KV q8_0, o solo flash attention con `fa`); comprueba por la memoria del modelo que el servidor aplicó el cambio. |
-| `run_combined_b.sh` | Prueba 9: base y `perf-b/combined` en C4 y C5 con 20 preguntas, y la comparación con los dos criterios de respaldo. `SMOKE=1` corre solo q031 para comprobar que arranca. |
+| `run_combined_b.sh` | Prueba 9: base y `perf-b/combined` en C4 y C5 con 20 preguntas, y la comparación con los dos criterios de respaldo. `SMOKE=1` corre solo q031 para comprobar que arranca. Con `MODEL=qwen3:14b-q4_K_M` hace la prueba 10 con el 14B. |
 | `quality_compare.py` | Calidad, latencia y tokens/s por etiqueta y por pregunta, sin reescribir `results/tables/`; `--parent` usa el criterio corregido. |
 | `measure_embeddings.py` | Cuánto pesan los embeddings, sueltos y dentro de C4/C5. |
 | `evidencia_b/` | Resultados brutos de la configuración B (`B-t4-lt*`) e informes de `06_latency_bench.py`. |
@@ -103,6 +103,19 @@ Los tres arreglos del revisor, 1 intento en C4, prefijo compartido en C5 y reran
 | C5 | `B-t4-cmb` | **91,5 s** | 162,3 s | 27,9 s | 67,3 s | 59,3 tok/s | 0,700 | 0,825 | ✅ −9 % mediana; −1 pregunta de completitud (q046) |
 
 En C4 repite el resultado de 1 intento. En C5 gana menos que con 5 preguntas porque estas 20 pasan más tiempo recuperando (71 s), y eso solo baja un 5 %. La pregunta que pierde C4 (q034) ya se abstenía en las corridas del día anterior. Detalle en [`RESULTADOS.md`](RESULTADOS.md#prueba-9-los-cambios-que-funcionaron-juntos-c4-y-c5-20-preguntas).
+
+### Todo junto con el 14B (prueba 10), 20 preguntas, 2026-12-04
+
+La prueba 9 con `qwen3:14b-q4_K_M` (9983 MiB, 100 % en GPU), contra una base del 14B del mismo día.
+
+| Condición | Etiqueta | Mediana | p95 | Tiempo LLM | Recuperación | Decode | Completitud | Respaldo | Veredicto |
+|---|---|---|---|---|---|---|---|---|---|
+| C4 | `B-t4-14b-cmb-base` | 60,0 s | 95,0 s | 50,5 s | 13,9 s | 16,1 tok/s | 0,775 | 1,000 | referencia |
+| C4 | `B-t4-14b-cmb` | **51,9 s** | **60,4 s** | 32,9 s | 14,0 s | 16,2 tok/s | 0,825 | 1,000 | ✅ −13 % mediana, −36 % p95 |
+| C5 | `B-t4-14b-cmb-base` | 182,3 s | 264,1 s | 92,2 s | 84,9 s | 16,5 tok/s | 0,550 | 0,651 | referencia |
+| C5 | `B-t4-14b-cmb` | **167,4 s** | 275,7 s | 94,1 s | 77,5 s | 16,4 tok/s | 0,625 | 0,690 | ✅ −8 %, todo de la recuperación |
+
+El 14B ya escribe más corto a la primera, así que el modo de 1 intento ahorra menos que con el 4B. En C5 el prefijo ahorra 5 s de prefill, pero la combinada genera un 8 % más de tokens y a 16 tok/s eso se come el ahorro. Frente al 4B con la misma rama, el 14B tarda +48 % en C4 (con respaldo 1,00 y sin abstenciones) y +83 % en C5, donde además rinde peor. Detalle en [`RESULTADOS.md`](RESULTADOS.md#prueba-10-la-combinada-con-el-14b-c4-y-c5-20-preguntas).
 
 ### Embeddings en la Quadro P2200
 
@@ -200,6 +213,7 @@ En B la recuperación es el 66 % del tiempo de research, así que primero va el 
 | 7 | KV q8_0 en la T4 | `origin/frontend/tailwind-v3-no-avx2-fallback B-t4-lt-kvq8 C4` | `OLLAMA_FLASH_ATTENTION=1`, `OLLAMA_KV_CACHE_TYPE=q8_0` y reiniciar Ollama |
 | 8 | llama-server en la T4 (opcional) | sin rama portada todavía | `llama-server` con el mismo GGUF |
 | 9 | Combinada, 20 preguntas | `~/atlas-latency/run_combined_b.sh` (etiquetas `B-t4-cmb-base` y `B-t4-cmb`, C4 y C5) | ninguno; caché KV en f16 |
+| 10 | Combinada con el 14B, 20 preguntas | `MODEL=qwen3:14b-q4_K_M ~/atlas-latency/run_combined_b.sh` (etiquetas `B-t4-14b-cmb-base` y `B-t4-14b-cmb`) | ninguno; el script descarga el 4B tras comprobar la caché |
 
 - **Prueba 2:** sirve el **mismo** cross-encoder (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`) en la T4 con un servidor `/rerank` que lo admita, como TEI o Infinity. Así los rankings no cambian. Con otro modelo, por ejemplo un reranker GGUF en `llama-server --reranking`, ya no se compara solo la latencia.
   - `RERANKER_HTTP_SCORES=logit` si el servidor devuelve puntuaciones crudas.
@@ -207,6 +221,7 @@ En B la recuperación es el 66 % del tiempo de research, así que primero va el 
   - Verifica la escala con una consulta antes de medir.
 - **Prueba 7:** se configura en el servidor Windows y se comprueba en `%LOCALAPPDATA%\Ollama\server.log` (`llama_kv_cache: ... K (q8_0)`). Lo explica `docs/OLLAMA_RENDIMIENTO.md` en `perf/ollama-fa-kvq8`. **Al terminar, quita las dos variables y reinicia Ollama**, porque afectan a todo lo que use ese servidor.
 - **Prueba 9:** activa a la vez los tres arreglos del revisor, 1 intento en C4 (`DIRECT_RAG_MAX_ATTEMPTS=1`), el prefijo compartido en C5 (`RESEARCH_SHARED_EVIDENCE_PREFIX=true`) y el reranker por lotes (por defecto en esa rama). En C5 el revisor de citas también decide las reparaciones, así que los arreglos pueden ahorrar llamadas allí; por eso se mide junto y no se suma. Unos 90 minutos.
+- **Prueba 10:** la 9 con el 14B. La caché KV se comprueba con el 4B (es un ajuste del servidor) y luego se descarga, porque el preflight exige que no haya otros modelos cargados. Unas 3 horas.
 - **Prueba 8:** necesita portar antes `perf/llm-backend-llamacpp` (ver `docs/LLAMA_SERVER.md` en esa rama). En el Mac el n-gram aceptó solo el 8,7 % de los tokens, así que probablemente tampoco rinda en la T4. Pruébalo solo si sobra tiempo. Para ver la aceptación: `curl -s <IP-servidor>:8080/metrics | grep spec_decode`.
 
 ### Informe

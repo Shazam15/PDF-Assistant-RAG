@@ -17,38 +17,58 @@
 # Unos 90 minutos. Reanudable: relánzalo con el mismo comando. Al final compara latencia,
 # tokens/s y calidad con los dos criterios de respaldo, y escribe los informes junto al script.
 # SMOKE=1 corre solo q031 con etiquetas B-t4-cmb-smoke* para comprobar que todo arranca.
+#
+# MODEL=qwen3:14b-q4_K_M repite la prueba con el 14B (prueba 10): etiquetas B-t4-14b-cmb-base
+# y B-t4-14b-cmb, informes informe_B_14b_cmb_C*.md. La caché KV se comprueba igual, con el 4B
+# como referencia (es un ajuste global del servidor), y luego se descarga el 4B. Unas 3 horas.
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 export ATLAS_REPO="${ATLAS_REPO:-$(git rev-parse --show-toplevel)}"
 export EVAL_USER=atlas-eval-b@eval.test EXPECT_OLLAMA=0.33.0
-MODEL=qwen3:4b-instruct-2507-q4_K_M
+REF_MODEL=qwen3:4b-instruct-2507-q4_K_M
+MODEL="${MODEL:-$REF_MODEL}"
+case "$MODEL" in
+  "$REF_MODEL")       TAG=B-t4     REPORT=informe_B_cmb ;;
+  qwen3:14b-q4_K_M)   TAG=B-t4-14b REPORT=informe_B_14b_cmb ;;
+  *) echo "Modelo sin etiqueta definida: $MODEL" >&2; exit 2 ;;
+esac
 BASE_BRANCH=origin/frontend/tailwind-v3-no-avx2-fallback
 CMB_BRANCH="${CMB_BRANCH:-perf-b/combined}"
 SWITCHES=(EVIDENCE_NUMBER_NORMALIZATION=true EVIDENCE_CHECK_PARENT_TEXT=true
           EVIDENCE_ROBUST_SENTENCE_SPLIT=true DIRECT_RAG_MAX_ATTEMPTS=1
           RESEARCH_SHARED_EVIDENCE_PREFIX=true)
-BASE=B-t4-cmb-base CMB=B-t4-cmb
+BASE=$TAG-cmb-base CMB=$TAG-cmb
 export DATASET="${DATASET:-$HERE/subset20.jsonl}"
 if [ "${SMOKE:-}" = 1 ]; then
-  BASE=B-t4-cmb-smoke-base CMB=B-t4-cmb-smoke
+  BASE=$TAG-cmb-smoke-base CMB=$TAG-cmb-smoke
   SMOKE_DS="$(mktemp "${TMPDIR:-/tmp}/atlas-smoke.XXXXXX")"
   grep '"id": *"q031"' "$DATASET" > "$SMOKE_DS"; export DATASET="$SMOKE_DS"
 fi
 cd "$ATLAS_REPO"
 git rev-parse -q --verify "$CMB_BRANCH^{commit}" >/dev/null || { echo "No existe la rama $CMB_BRANCH (git fetch, o define CMB_BRANCH)."; exit 1; }
-"$HERE/preflight_b.sh" || { echo "Corrige lo anterior y relanza."; exit 1; }
-
-# Caché KV en f16: con q8_0 el 4B ocupa ~540 MiB menos (ver run_kvq8_b.sh).
+# Caché KV en f16: con q8_0 el 4B ocupa ~540 MiB menos (ver run_kvq8_b.sh). Se mide siempre
+# con el 4B, que es la referencia; el tipo de caché es del servidor, no del modelo.
 F16_MIB=3694
 OLLAMA=$(grep -E '^OLLAMA_BASE_URL=' backend/.env | tail -1 | cut -d= -f2- | tr -d '"'); OLLAMA="${OLLAMA%/}"
-mib=$(curl -s -m 10 "$OLLAMA/api/ps" | python3 -c "
+size_mib() { curl -s -m 10 "$OLLAMA/api/ps" | python3 -c "
 import sys,json
-m=[m for m in json.load(sys.stdin)['models'] if m['name']=='$MODEL' and m.get('context_length')==8192]
-print(round(m[0]['size']/2**20) if m else -1)")
+m=[m for m in json.load(sys.stdin)['models'] if m['name']=='$1' and m.get('context_length')==8192]
+print(round(m[0]['size']/2**20) if m else -1)"; }
+mib=$(size_mib "$REF_MODEL")
+if [ "$mib" -lt 0 ]; then
+  curl -s -m 300 "$OLLAMA/api/generate" -d "{\"model\":\"$REF_MODEL\",\"prompt\":\"ok\",\"stream\":false,\"options\":{\"num_ctx\":8192,\"num_predict\":1}}" >/dev/null
+  mib=$(size_mib "$REF_MODEL")
+fi
 if [ "$mib" -lt 0 ] || [ $((F16_MIB - mib)) -ge 400 ]; then
   echo "El 4B ocupa $mib MiB (en f16: $F16_MIB). Quita OLLAMA_KV_CACHE_TYPE en Windows y reinicia Ollama."; exit 1
 fi
-echo "  OK    caché KV en f16 ($mib MiB)"
+echo "  OK    caché KV en f16 (4B: $mib MiB)"
+if [ "$MODEL" != "$REF_MODEL" ]; then   # el preflight exige que no haya otros modelos cargados
+  curl -s -m 60 "$OLLAMA/api/generate" -d "{\"model\":\"$REF_MODEL\",\"keep_alive\":0}" >/dev/null
+  sleep 3; echo "  OK    4B descargado para dejar la T4 al $MODEL"
+fi
+LLM_MODEL=$MODEL "$HERE/preflight_b.sh" || { echo "Corrige lo anterior y relanza."; exit 1; }
+echo "  INFO  $MODEL ocupa $(size_mib "$MODEL") MiB con num_ctx 8192"
 
 run() {   # run <label> <branch> [VAR=value ...]
   local label=$1 branch=$2; shift 2
@@ -88,7 +108,7 @@ if [ "${SMOKE:-}" != 1 ] && cd "$BENCH_WT/backend" 2>/dev/null && [ -f evaluatio
   for cond in C4 C5; do
     echo; echo "=== Informe $cond"
     "$PY" evaluation/paper/06_latency_bench.py report "$BASE" "$CMB" --conditions $cond \
-      --dataset "$DATASET" --output "$HERE/informe_B_cmb_$cond.md" 2>&1 | quiet
+      --dataset "$DATASET" --output "$HERE/${REPORT}_$cond.md" 2>&1 | quiet
   done
 elif [ "${SMOKE:-}" != 1 ]; then
   echo "Sin informe de 06_latency_bench.py: falta el worktree $BENCH_WT con el enlace results (ver el README)."
