@@ -1,8 +1,8 @@
 # Resultados de las pruebas de latencia
 
-Registro de todas las pruebas de latencia hechas hasta ahora, de lo que se concluye de cada una y de qué conviene activar. Se actualiza con cada prueba nueva. Al final hay un [resumen de qué funcionó](#qué-funcionó-y-qué-no).
+Registro de todas las pruebas de latencia hechas hasta ahora, de lo que se concluye de cada una y de qué conviene activar. Se actualiza con cada prueba nueva. El [diseño del experimento](#diseño-del-experimento) explica cómo se midió y qué límites tiene. Al final hay un [resumen de qué funcionó](#qué-funcionó-y-qué-no).
 
-Última actualización: 2026-12-03.
+Última actualización: 2026-12-04.
 
 ## Cómo leer estas cifras
 
@@ -16,6 +16,48 @@ Registro de todas las pruebas de latencia hechas hasta ahora, de lo que se concl
   - **criterio corregido** (`quality_compare.py --parent`, desde `perf-b/first-draft-citations` con sus interruptores `EVIDENCE_*`): comprueba contra el pasaje padre que vio el modelo. Es el que refleja si la respuesta está respaldada.
 
 Los datos brutos de B están en `evidencia_b/` y los de A en `evidencia_mac/`.
+
+## Diseño del experimento
+
+Diseño de **medidas repetidas (pareado)**, aplicado **un factor a la vez**, con cribado previo y una prueba combinada al final. Es el mismo en A y en B.
+
+### Unidad y variables
+
+- **Unidad experimental:** la pregunta. Las mismas preguntas se responden con la base y con cada variante, así que cada pregunta es su propio control y la comparación es pregunta a pregunta (el desglose de `quality_compare.py`).
+- **Variable independiente:** la rama (`perf-b/*`) y sus interruptores, o una variable de entorno del servidor (prueba 7).
+- **Variables dependientes:**
+  - latencia: mediana y p95 de la ejecución completa;
+  - desglose: tiempo de LLM, de recuperación, llamadas al LLM, tokens generados y de prompt;
+  - velocidad del modelo: decode y prefill (tok/s);
+  - calidad: completitud, respaldo de afirmaciones con los dos criterios, precisión de citas y abstenciones.
+- **Condiciones:** C4 (`simple_rag`) y C5 (`research_rag`), analizadas por separado.
+
+### Etapas
+
+1. **Cribado con 5 preguntas** (pruebas 1, 3, 4, 5 y 6): descarta lo que no aporta antes de gastar horas de corrida.
+2. **Validación con 20 preguntas** de lo que pasó el cribado (prueba 5 en C4; el prefijo y el reranker por lotes de C5 se validan dentro de la 9).
+3. **Un factor a la vez:** cada prueba cambia una sola cosa frente a la base. Cuando una prueba mezclaba dos factores se añadió un control para separarlos: en la prueba 7, flash attention sola frente a flash attention + q8_0.
+4. **Prueba combinada** (prueba 9): los factores que funcionaron, juntos, para ver si se suman o se estorban. No es un factorial completo: no se midieron las combinaciones de dos en dos.
+
+### Controles
+
+- **Base del mismo día** en cada sesión (`B-t4-lt-base`, `B-t4-lt20-base`, `B-t4-cmb-base`), porque entre días la latencia absoluta cambió más del doble con el mismo código.
+- **Condiciones fijadas y comprobadas antes de cada corrida** (`preflight_b.sh` y los propios scripts): mismo modelo y `num_ctx`, Ollama 0.33.0, modelo al 100 % en GPU, caché KV en f16 comprobada por el tamaño del modelo en `/api/ps`, mismo índice y usuario (`atlas-eval-b`).
+- **Sin interferencias en el cliente:** `systemd-inhibit` impide la suspensión durante la corrida.
+- **Interruptores registrados:** cada corrida guarda su `env.txt` y `run_meta.json` (rama, commit, variables), copiados en `evidencia_b/`.
+- **Dos criterios de calidad**, para no confundir un cambio en la forma de citar con una pérdida real de respaldo (ver [Cómo leer estas cifras](#cómo-leer-estas-cifras)).
+
+### Limitaciones
+
+- **Una sola repetición** por pregunta y variante: no se puede separar el efecto del ruido dentro de una misma pregunta. Ejemplo: q034 contesta o se abstiene según el día con el mismo código.
+- **Orden sin aleatorizar:** la base corre siempre primero y la variante después, en bloque. Una deriva del servidor o de la red durante la hora y media de corrida se confundiría con el efecto.
+- **Sin prueba estadística:** se dan medianas y diferencias, sin intervalos de confianza ni p-valores. Con 20 preguntas, una pregunta mueve la completitud 0,05, así que diferencias de ese tamaño no son concluyentes.
+- **Muestra pequeña y fija:** los subconjuntos de 5 y 20 preguntas no se parecen. Las 20 de C5 pasan mucho más tiempo en recuperación (71 s frente a ~40 s), por eso el −16 % del cribado quedó en −9 % en la prueba 9.
+- **Calidad automática:** la revisión manual contra `reference` solo se hizo en el cribado de 5 preguntas.
+
+### Cómo reforzarlo
+
+Repetir cada variante 3 veces o más, intercalar base y variante (o aleatorizar el orden por pregunta), y aplicar una prueba pareada: Wilcoxon de rangos con signo, o *bootstrap* de la diferencia de medianas, con su intervalo de confianza. Multiplica el tiempo de corrida al menos por tres.
 
 ## Configuración B
 
