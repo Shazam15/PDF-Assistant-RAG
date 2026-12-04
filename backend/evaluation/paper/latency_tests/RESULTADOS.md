@@ -169,7 +169,7 @@ Con `measure_embeddings.py` se midió cuánto pesan los embeddings antes de prep
 | # | Prueba | Estado |
 |---|---|---|
 | 2 | Reranker en la T4 por HTTP (`perf-b/retrieval-gpu`, `RERANKER_BACKEND=http`) | Sin hacer. Es la que más podría ganar en C5, donde la recuperación es ~2/3 del tiempo. Requiere servir el mismo cross-encoder en el servidor (TEI o Infinity). |
-| — | Prefijo compartido y reranker por lotes con 20 preguntas en C5 | Sin hacer. Solo hay cribado con 5. |
+| 9 | Combinada (`perf-b/combined`): arreglos + 1 intento, prefijo compartido y reranker por lotes, C4 y C5 con 20 preguntas | Preparada (`run_combined_b.sh`), sin correr. Cubre también validar el prefijo y el reranker por lotes con 20 preguntas en C5. Estimación: C4 ~36 s (−29 %), C5 en torno a −20 %; el decode no debería cambiar. |
 | 8 | `llama-server` en la T4 | No portado. En el Mac no aportó velocidad y el n-gram especulativo casi no acertó. |
 
 ## Resultados en A (Mac M1 8 GB), resumen
