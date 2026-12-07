@@ -117,6 +117,8 @@ La prueba 9 con `qwen3:14b-q4_K_M` (9983 MiB, 100 % en GPU), contra una base del
 
 El 14B ya escribe más corto a la primera, así que el modo de 1 intento ahorra menos que con el 4B. En C5 el prefijo ahorra 5 s de prefill, pero la combinada genera un 8 % más de tokens y a 16 tok/s eso se come el ahorro. Frente al 4B con la misma rama, el 14B tarda +48 % en C4 (con respaldo 1,00 y sin abstenciones) y +83 % en C5, donde además rinde peor. Detalle en [`RESULTADOS.md`](RESULTADOS.md#prueba-10-la-combinada-con-el-14b-c4-y-c5-20-preguntas).
 
+**4B frente a 14B:** el 4B genera 3,3 veces más rápido y en C5 gana también en calidad (más completitud, sin abstenciones). El 14B solo gana en C4 en respaldo (1,00 frente a 0,90) y sin abstenciones, a cambio de +48 % de tiempo. Recomendación: el 4B con `perf-b/combined`. La comparación completa, que incluye las 50 preguntas del artículo, está en [`RESULTADOS.md`](RESULTADOS.md#4b-frente-a-14b).
+
 ### Embeddings en la Quadro P2200
 
 Medido con `measure_embeddings.py` antes de preparar una rama: un `embed_query` tarda 81 ms en la T4 y suma el 0,2 % de la latencia en C4 y el 0,6 % en C5. Moverlos a la Quadro no aporta; no se creó la rama.

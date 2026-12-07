@@ -2,7 +2,7 @@
 
 Registro de todas las pruebas de latencia hechas hasta ahora, de lo que se concluye de cada una y de qué conviene activar. Se actualiza con cada prueba nueva. El [diseño del experimento](#diseño-del-experimento) explica cómo se midió y qué límites tiene. Al final hay un [resumen de qué funcionó](#qué-funcionó-y-qué-no).
 
-Última actualización: 2026-12-04.
+Última actualización: 2026-12-07.
 
 ## Cómo leer estas cifras
 
@@ -243,17 +243,52 @@ La misma prueba 9 con `qwen3:14b-q4_K_M`: `MODEL=qwen3:14b-q4_K_M run_combined_b
 - **En C5 toda la ganancia es de la recuperación** (−9 %, el reranker por lotes). El prefijo compartido sí ahorra prefill (de 17,4 a 12,6 s), pero la combinada generó un 8 % más de tokens, y a 16 tok/s eso cuesta ~7 s de decode, que se comen el ahorro. Con el 4B el decode es tan rápido que esa diferencia no se notaba.
 - **La calidad en C5 mejora algo:** completitud de 0,550 a 0,625, respaldo corregido de 0,651 a 0,690 y una abstención menos. Son 1–2 preguntas de 20, dentro del ruido de una sola repetición.
 
-**14B frente a 4B, ambos con la rama combinada (pruebas 9 y 10):**
+La comparación completa entre los dos modelos está en [4B frente a 14B](#4b-frente-a-14b).
+
+### 4B frente a 14B
+
+Compara los dos generadores con los datos ya medidos: las pruebas 9 y 10 (mismas 20 preguntas, mismo día) y las corridas del artículo `B-t4-4b` y `B-t4-14b` (50 preguntas). La calidad del artículo se recalculó con `quality_compare.py`, con los dos criterios, desde `perf-b/combined`.
+
+**Hardware y velocidad** (T4, Ollama 0.33.0, `num_ctx` 8192):
+
+| | 4B (`qwen3:4b-instruct-2507-q4_K_M`) | 14B (`qwen3:14b-q4_K_M`) |
+|---|---|---|
+| Memoria en GPU | 3694 MiB | 9983 MiB |
+| Decode | 53 tok/s (C4), 59 tok/s (C5) | 16 tok/s |
+| Tokens generados en C4 (base) | 1623 | 657 |
+
+El 14B lee unos 9 GB de pesos por token en vez de ~2,5 GB, y por eso genera 3,3 veces más lento. A cambio, escribe respuestas más cortas.
+
+**Mismas 20 preguntas, mismo día** (pruebas 9 y 10):
+
+| | 4B base | 14B base | 4B combinada | 14B combinada |
+|---|---|---|---|---|
+| **C4: latencia mediana** | 50,9 s | 60,0 s | **35,0 s** | 51,9 s |
+| C4: completitud | 0,775 | 0,775 | 0,825 | 0,825 |
+| C4: respaldo corregido | 0,900 | **1,000** | 0,895 | **1,000** |
+| C4: abstenciones | 1 | **0** | 2 | **0** |
+| **C5: latencia mediana** | 100,2 s | 182,3 s | **91,5 s** | 167,4 s |
+| C5: completitud | **0,750** | 0,550 | **0,700** | 0,625 |
+| C5: respaldo corregido | **0,783** | 0,651 | **0,825** | 0,690 |
+| C5: abstenciones | **0** | 5 | **0** | 4 |
+
+**Las 50 preguntas del artículo** (`B-t4-4b` y `B-t4-14b`), solo calidad:
 
 | | 4B C4 | 14B C4 | 4B C5 | 14B C5 |
 |---|---|---|---|---|
-| Latencia mediana | **35,0 s** | 51,9 s | **91,5 s** | 167,4 s |
-| Decode (tok/s) | 53,6 | 16,2 | 59,3 | 16,4 |
-| Completitud | 0,825 | 0,825 | **0,700** | 0,625 |
-| Respaldo corregido | 0,895 | **1,000** | **0,825** | 0,690 |
-| Abstenciones | 2 | **0** | **0** | 4 |
+| Completitud | **0,847** | 0,767 | **0,757** | 0,690 |
+| Respaldo corregido | 0,920 | **0,990** | 0,770 | **0,790** |
+| Respaldo, criterio del artículo | 0,900 | **1,000** | 0,662 | **0,696** |
+| Abstenciones | 3 | **0** | **2** | 6 |
 
-En C4 el 14B da respuestas mejor respaldadas y no se abstiene, a cambio de ~17 s más por pregunta (+48 %). En C5 el 4B es mejor en todo: casi la mitad de tiempo, más completitud, más respaldo y sin abstenciones. Las bases del 14B y del 4B se midieron en sesiones distintas del mismo día, así que la comparación entre modelos es orientativa.
+Las latencias de esa corrida no sirven para comparar los dos modelos. El 4B quedó cargado solo al 94 % en GPU (3,35 de 3,56 GB, según su `environment.md`): el decode bajó a 24 tok/s y C4 tardó 122 s de mediana, frente a los 51 s de hoy con el 4B al 100 %. Esa carga parcial explica por qué en el artículo el 14B parece más rápido en C4 (66,5 s).
+
+**Conclusiones:**
+- **C4:** el 14B da respuestas mejor respaldadas (0,99–1,00 frente a 0,90–0,92) y no se abstiene. Encuentra igual o menos pasajes clave, y con la rama combinada tarda unos 17 s más por pregunta (+48 %).
+- **C5:** el 4B gana en casi todo. Tarda casi la mitad, tiene más completitud y menos abstenciones; el respaldo es claramente mejor con 20 preguntas y parecido con 50 (0,77 frente a 0,79). Con unas 7 llamadas al LLM por pregunta, el decode lento del 14B se nota mucho y el modelo grande no compensa en calidad.
+- **Los cambios de latencia rinden más con el 4B** (C4 −31 % frente a −13 %), porque genera más tokens y hay más que recortar.
+- **Recomendación:** el 4B con `perf-b/combined` por defecto. El 14B solo en C4, si importa más el respaldo que el tiempo.
+- **Límites:** una repetición por pregunta, métricas de calidad automáticas, y las bases de cada modelo se midieron en sesiones distintas.
 
 ### Embeddings en la Quadro P2200 (medición previa)
 
@@ -301,7 +336,7 @@ Ollama 0.40.18, 5 preguntas, ramas `perf/*` sobre `d3a9940`. Detalle en `README.
 6. **Para medir la calidad de variantes que reescriben menos hace falta el criterio corregido.** Con el del artículo, el modo de 1 intento parece perder respaldo (0,80 → 0,63), pero contra el pasaje que vio el modelo está igual (0,90 → 0,895).
 7. **Comparar solo con una base del mismo día:** entre sesiones, la latencia absoluta cambió más del doble con el mismo código.
 8. **Los cambios se suman sin estorbarse (prueba 9):** juntos dan C4 −31 % y C5 −9 % con 20 preguntas, el decode igual y el respaldo corregido igual o mejor.
-9. **Con el 14B los cambios rinden menos (prueba 10):** C4 −13 % y C5 −8 %, sin perder calidad. Con un decode de 16 tok/s, cualquier token extra pesa tres veces más, y el 14B ya escribe más corto; ahorrar llamadas sigue funcionando, pero el prefijo compartido no compensa. Para este flujo, el 4B con la rama combinada es la mejor opción en C5; en C4 el 14B solo compensa si importa más el respaldo que el tiempo.
+9. **El 4B es mejor opción que el 14B** salvo en C4 si prima el respaldo ([4B frente a 14B](#4b-frente-a-14b)): 3,3 veces más rápido generando, igual o mejor completitud y menos abstenciones en C5. Con el 14B los cambios también rinden menos (prueba 10): C4 −13 % y C5 −8 %, sin perder calidad. Con un decode de 16 tok/s, cualquier token extra pesa tres veces más, y el 14B ya escribe más corto; ahorrar llamadas sigue funcionando, pero el prefijo compartido no compensa. Para este flujo, el 4B con la rama combinada es la mejor opción en C5; en C4 el 14B solo compensa si importa más el respaldo que el tiempo.
 
 ## Qué funcionó y qué no
 
