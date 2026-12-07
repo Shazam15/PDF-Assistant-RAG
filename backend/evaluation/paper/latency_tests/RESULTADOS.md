@@ -290,6 +290,63 @@ Las latencias de esa corrida no sirven para comparar los dos modelos. El 4B qued
 - **Recomendación:** el 4B con `perf-b/combined` por defecto. El 14B solo en C4, si importa más el respaldo que el tiempo.
 - **Límites:** una repetición por pregunta, métricas de calidad automáticas, y las bases de cada modelo se midieron en sesiones distintas.
 
+### Por qué el 4B rinde mejor en C5
+
+Investigación sobre los datos ya medidos, con `failure_analysis.py`: para cada pregunta compara las trazas de los dos modelos (planificación, rondas, auditoría, evidencia entregada, poda y abstención) y clasifica cada fallo de completitud. Con `--replay-plan` repite además la llamada de planificación con cada modelo. Informes: `evidencia_b/fallos_C5_4b_14b_cmb.md` (20 preguntas, rama combinada) y `evidencia_b/fallos_C5_4b_14b_paper_replay.md` (50 preguntas del artículo, con la planificación repetida el 2026-12-07, caché KV en f16).
+
+**Tipos de resultado en C5:**
+
+| Tipo | 4B (20) | 14B (20) | 4B (50) | 14B (50) |
+|---|---|---|---|---|
+| Correcta (gold citado) | 14 | 12 | 37 | 33 |
+| Parcial | 0 | 1 | 2 | 3 |
+| Abstención: la auditoría descartó toda la evidencia | 0 | **4** | 2 | **5** |
+| Abstención por poda | 0 | 0 | 0 | 1 |
+| Gold no entregado a la respuesta | 5 | 3 | 7 | 4 |
+| Gold entregado pero no citado | 1 | 0 | 2 | 4 |
+
+#### Causa principal: la auditoría del 14B vacía la evidencia
+
+Tras recuperar, el modelo audita qué facetas están cubiertas y qué pasajes son relevantes, y `audit_node` (`research_agent.py`) se queda solo con esos pasajes. Si la auditoría no cubre ninguna faceta y no marca ningún pasaje, `_audit_research_coverage` (`agent.py`) devuelve una lista vacía: la evidencia queda vacía, no se redacta nada y la respuesta acaba en abstención.
+
+| Auditoría sin ninguna faceta cubierta | 4B (20) | 14B (20) | 4B (50) | 14B (50) |
+|---|---|---|---|---|
+| Casos | 5 | 4 | 13 | 5 |
+| … y aun así conserva evidencia y redacta | **5** | 0 | **11** | 0 |
+
+El 4B, aunque declare que nada está cubierto, sigue nombrando pasajes relevantes. Es incoherente, pero eso le salva la respuesta. El 14B es coherente y lo descarta todo. Es la causa de 4 de sus 4 abstenciones con 20 preguntas y de 5 de 6 con 50.
+
+#### Hipótesis descartada: el plan cortado por longitud
+
+El plan de C5 (`build_research_plan`) tiene un límite de 256 tokens (`RETRIEVAL_PLANNER_MAX_TOKENS`, sin justificación documentada; entró en `b9dc562`). El del 14B llega al límite en el 60–66 % de las preguntas, frente al 28–30 % del 4B, y con el plan cortado la completitud del 14B cae a 0,56, frente a 0,94 cuando no se corta. Parecía que el plan cortado se perdía y ATLAS pasaba al plan de reserva (una sola faceta con la pregunta literal). La repetición lo descarta:
+
+| Planificación repetida (50 preguntas) | 4B | 14B |
+|---|---|---|
+| Salida cortada por longitud | 19 | 32 |
+| … con el corte dentro de las facetas | 0 | 2 |
+| Plan que ATLAS puede leer | 48 | **50** |
+| Plan de reserva | 2 | 0 |
+| Facetas usadas (media) | 3,2 | 4,6 |
+
+- **ATLAS no pierde el plan cortado.** Lee la salida con el `PydanticOutputParser` de LangChain, que repara JSON incompleto y tolera caracteres sobrantes. El corte cae casi siempre en `deliverables` o `constraints`, después de las facetas.
+- **El que cae al plan de reserva es el 4B,** en 2 preguntas, por JSON ilegible.
+- **Subir `RETRIEVAL_PLANNER_MAX_TOKENS` no arreglaría nada.** Además, con el 14B haría falta subir también `RETRIEVAL_PLANNER_TIMEOUT_SECONDS` (30 s): 512 tokens a 16 tok/s son unos 32 s, y si salta el tiempo máximo ATLAS sí cae al plan de reserva.
+- **Corrección:** la primera versión de la repetición comprobaba el JSON de forma estricta y marcaba como perdidos 33 planes del 14B. Era un error del análisis, no de ATLAS. El script ya usa el mismo parser.
+
+#### El número de facetas mide sobre todo la dificultad
+
+El 14B divide la pregunta en 5 facetas en 44 de las 50 preguntas; el 4B, en 22. Sobre las mismas preguntas:
+
+| Grupo de preguntas | N.º | Completitud 4B | Completitud 14B | Abstenciones 4B / 14B |
+|---|---|---|---|---|
+| 4B pocas facetas (1–2), 14B muchas (5) | 21 | 0,88 | 0,83 | 0 / 1 |
+| Los dos muchas | 23 | 0,58 | 0,52 | 2 / 4 |
+| Los dos pocas | 6 | 1,00 | 0,83 | 0 / 1 |
+
+Los dos modelos van peor en las preguntas que ambos dividen en muchas facetas: son las difíciles. Descomponer de más le cuesta poco al 14B (0,05 de completitud, menos de una pregunta de 21). Eso explica también la correlación con el plan cortado: los planes que no se cortan son los de preguntas fáciles.
+
+**Conclusión:** la diferencia en C5 viene sobre todo de las abstenciones del 14B, causadas por cómo ATLAS usa su auditoría, no de que el 14B entienda peor. El resto de la diferencia de completitud es pequeña (0,05–0,17 según el grupo) y repartida, y con una sola repetición puede ser en parte ruido. La prueba siguiente sería conservar la evidencia cuando la auditoría no marca ningún pasaje (un cambio en `_audit_research_coverage`), medido con los dos modelos.
+
 ### Embeddings en la Quadro P2200 (medición previa)
 
 Con `measure_embeddings.py` se midió cuánto pesan los embeddings antes de preparar una rama que los sirviera desde la Quadro.
@@ -308,6 +365,7 @@ Con `measure_embeddings.py` se midió cuánto pesan los embeddings antes de prep
 | # | Prueba | Estado |
 |---|---|---|
 | 2 | Reranker en la T4 por HTTP (`perf-b/retrieval-gpu`, `RERANKER_BACKEND=http`) | Sin hacer. Es la que más podría ganar en C5, donde la recuperación es ~2/3 del tiempo. Requiere servir el mismo cross-encoder en el servidor (TEI o Infinity). |
+| 11 | Auditoría que conserva la evidencia: si no marca ningún pasaje relevante, no vaciarla (`_audit_research_coverage`), C5 con el 4B y el 14B | Sin hacer. Cambio de código. Atacaría las abstenciones del 14B ([por qué el 4B rinde mejor](#por-qué-el-4b-rinde-mejor-en-c5)). |
 | 8 | `llama-server` en la T4 | No portado. En el Mac no aportó velocidad y el n-gram especulativo casi no acertó. |
 
 ## Resultados en A (Mac M1 8 GB), resumen
@@ -337,6 +395,7 @@ Ollama 0.40.18, 5 preguntas, ramas `perf/*` sobre `d3a9940`. Detalle en `README.
 7. **Comparar solo con una base del mismo día:** entre sesiones, la latencia absoluta cambió más del doble con el mismo código.
 8. **Los cambios se suman sin estorbarse (prueba 9):** juntos dan C4 −31 % y C5 −9 % con 20 preguntas, el decode igual y el respaldo corregido igual o mejor.
 9. **El 4B es mejor opción que el 14B** salvo en C4 si prima el respaldo ([4B frente a 14B](#4b-frente-a-14b)): 3,3 veces más rápido generando, igual o mejor completitud y menos abstenciones en C5. Con el 14B los cambios también rinden menos (prueba 10): C4 −13 % y C5 −8 %, sin perder calidad. Con un decode de 16 tok/s, cualquier token extra pesa tres veces más, y el 14B ya escribe más corto; ahorrar llamadas sigue funcionando, pero el prefijo compartido no compensa. Para este flujo, el 4B con la rama combinada es la mejor opción en C5; en C4 el 14B solo compensa si importa más el respaldo que el tiempo.
+10. **El 14B pierde en C5 sobre todo por abstenciones, no por entender peor** ([por qué el 4B rinde mejor](#por-qué-el-4b-rinde-mejor-en-c5)): cuando su auditoría no cubre ninguna faceta, ATLAS vacía la evidencia y se abstiene (5 de sus 6 abstenciones con 50 preguntas). El límite de 256 tokens del plan no es la causa: ATLAS repara el JSON cortado y conserva las facetas.
 
 ## Qué funcionó y qué no
 

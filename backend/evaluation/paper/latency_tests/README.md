@@ -18,7 +18,8 @@ Resultados: [configuración A](#resultados-en-la-configuración-a-mac-m1-8-gb-20
 | `run_combined_b.sh` | Prueba 9: base y `perf-b/combined` en C4 y C5 con 20 preguntas, y la comparación con los dos criterios de respaldo. `SMOKE=1` corre solo q031 para comprobar que arranca. Con `MODEL=qwen3:14b-q4_K_M` hace la prueba 10 con el 14B. |
 | `quality_compare.py` | Calidad, latencia y tokens/s por etiqueta y por pregunta, sin reescribir `results/tables/`; `--parent` usa el criterio corregido. |
 | `measure_embeddings.py` | Cuánto pesan los embeddings, sueltos y dentro de C4/C5. |
-| `evidencia_b/` | Resultados brutos de la configuración B (`B-t4-lt*`) e informes de `06_latency_bench.py`. |
+| `failure_analysis.py` | Por qué un modelo responde mejor que otro: compara las trazas pregunta por pregunta y clasifica los fallos; `--replay-plan` repite la planificación de C5 con cada modelo. |
+| `evidencia_b/` | Resultados brutos de la configuración B (`B-t4-lt*`, `B-t4-*cmb*`), informes de `06_latency_bench.py` y de `failure_analysis.py` (`fallos_C5_*`). |
 
 Son 5 preguntas y una sola repetición, así que las cifras sirven para descartar o priorizar, no para el paper. Lo que se decida se valida después con el subconjunto de 20 preguntas (`06_latency_bench.py`).
 
@@ -118,6 +119,8 @@ La prueba 9 con `qwen3:14b-q4_K_M` (9983 MiB, 100 % en GPU), contra una base del
 El 14B ya escribe más corto a la primera, así que el modo de 1 intento ahorra menos que con el 4B. En C5 el prefijo ahorra 5 s de prefill, pero la combinada genera un 8 % más de tokens y a 16 tok/s eso se come el ahorro. Frente al 4B con la misma rama, el 14B tarda +48 % en C4 (con respaldo 1,00 y sin abstenciones) y +83 % en C5, donde además rinde peor. Detalle en [`RESULTADOS.md`](RESULTADOS.md#prueba-10-la-combinada-con-el-14b-c4-y-c5-20-preguntas).
 
 **4B frente a 14B:** el 4B genera 3,3 veces más rápido y en C5 gana también en calidad (más completitud, sin abstenciones). El 14B solo gana en C4 en respaldo (1,00 frente a 0,90) y sin abstenciones, a cambio de +48 % de tiempo. Recomendación: el 4B con `perf-b/combined`. La comparación completa, que incluye las 50 preguntas del artículo, está en [`RESULTADOS.md`](RESULTADOS.md#4b-frente-a-14b).
+
+**Por qué el 4B rinde mejor en C5:** sobre todo por las abstenciones del 14B. Cuando su auditoría no cubre ninguna faceta, tampoco marca ningún pasaje como relevante, ATLAS vacía la evidencia y la respuesta acaba en abstención (5 de sus 6 abstenciones con 50 preguntas); el 4B, en la misma situación, conserva evidencia. El plan cortado a 256 tokens no es la causa: ATLAS repara el JSON y conserva las facetas. Detalle en [`RESULTADOS.md`](RESULTADOS.md#por-qué-el-4b-rinde-mejor-en-c5).
 
 ### Embeddings en la Quadro P2200
 
