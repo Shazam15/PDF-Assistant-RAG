@@ -240,6 +240,13 @@ class Settings(BaseSettings):
     # prompt tokens per call (large on CPU/Metal prefill). Off by default so the
     # paper's prompt layout stays the default.
     RESEARCH_SHARED_EVIDENCE_PREFIX: bool = False
+    # Coverage audit of research_rag that names no relevant excerpt. False =
+    # paper behaviour: keep none, so the draft gets no evidence and the answer
+    # ends in an abstention (a strict judge such as qwen3:14b does this whenever
+    # it finds no facet covered). True = keep all retrieved evidence, as the
+    # audit's error fallback already does; verify and repair still prune what
+    # the evidence does not support.
+    RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY: bool = False
     # ── Vision / Image captioning ─────────────────────
     VISION_PROVIDER: str | None = None  # e.g. 'openai'
     VISION_MODEL: str | None = None

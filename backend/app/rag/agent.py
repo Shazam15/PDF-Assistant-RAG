@@ -1961,8 +1961,15 @@ def _audit_research_coverage(brief: ResearchBrief, evidence: List[Dict[str, Any]
             "missing": [brief.facets[index - 1] for index in sorted(missing_indices - supported_indices)],
             "conflicts": audit.conflicts[:8],
             # An audit that supports facets but names no excerpt is inconsistent;
-            # None keeps all evidence instead of discarding it.
-            "relevant_indices": relevant_indices if relevant_indices or not supported_indices else None,
+            # None keeps all evidence instead of discarding it. With
+            # RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY an audit that names no excerpt
+            # at all also keeps it, instead of leaving the draft without evidence.
+            "relevant_indices": (
+                relevant_indices
+                if relevant_indices
+                or (not supported_indices and not settings.RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY)
+                else None
+            ),
         }
     except Exception as exc:
         logger.warning("Semantic evidence audit failed; using retrieval provenance: %s", exc)
