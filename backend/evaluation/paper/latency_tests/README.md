@@ -16,6 +16,7 @@ Resultados: [configuración A](#resultados-en-la-configuración-a-mac-m1-8-gb-20
 | `run_val20_b.sh` | Validación con 20 preguntas en C4: base, arreglos del revisor y arreglos + 1 intento. |
 | `run_kvq8_b.sh` | Prueba 7 (caché KV q8_0, o solo flash attention con `fa`); comprueba por la memoria del modelo que el servidor aplicó el cambio. |
 | `run_combined_b.sh` | Prueba 9: base y `perf-b/combined` en C4 y C5 con 20 preguntas, y la comparación con los dos criterios de respaldo. `SMOKE=1` corre solo q031 para comprobar que arranca. Con `MODEL=qwen3:14b-q4_K_M` hace la prueba 10 con el 14B. |
+| `run_audit_b.sh` | Prueba 11: C5 con 20 preguntas en `perf-b/audit-keep-evidence`, base y variante con `RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY=true`, primero el 14B y después el 4B (`MODELS`); compara calidad, tipos de fallo y latencia. `SMOKE=1` corre solo q005. |
 | `quality_compare.py` | Calidad, latencia y tokens/s por etiqueta y por pregunta, sin reescribir `results/tables/`; `--parent` usa el criterio corregido. |
 | `measure_embeddings.py` | Cuánto pesan los embeddings, sueltos y dentro de C4/C5. |
 | `failure_analysis.py` | Por qué un modelo responde mejor que otro: compara las trazas pregunta por pregunta y clasifica los fallos; `--replay-plan` repite la planificación de C5 con cada modelo. |
@@ -154,6 +155,7 @@ Con las ramas `perf/*` el agente calcularía embeddings distintos de los del ín
 | `perf-b/first-draft-citations` | `perf/first-draft-citations` | la base no tiene mediación, así que la normalización de números vive en `app/rag/numbers.py` y con 1 intento la ruta directa poda, como ya hacía esta base tras 2 |
 | `perf-b/prompt-prefix-cache` | `perf/prompt-prefix-cache` | sin los ajustes de mediación, que esta base no tiene |
 | `perf-b/combined` | — | fusión de `retrieval-gpu`, `first-draft-citations` y `prompt-prefix-cache` sobre `874b552`; el único conflicto fue `config.py` (se conservan los dos bloques). Mismo resultado de la suite que la base |
+| `perf-b/audit-keep-evidence` | — | `perf-b/combined` + `RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY` (apagado por defecto): si la auditoría de C5 no marca ningún pasaje relevante, conserva la evidencia en vez de vaciarla. Suite: 331 pasan + el fallo conocido. |
 
 `perf/llm-backend-llamacpp` no está portada: `874b552` ya trae su propio `llm_client.py` y la fusión no es directa. En el Mac `llama-server` no aportó velocidad.
 
@@ -219,6 +221,7 @@ En B la recuperación es el 66 % del tiempo de research, así que primero va el 
 | 8 | llama-server en la T4 (opcional) | sin rama portada todavía | `llama-server` con el mismo GGUF |
 | 9 | Combinada, 20 preguntas | `~/atlas-latency/run_combined_b.sh` (etiquetas `B-t4-cmb-base` y `B-t4-cmb`, C4 y C5) | ninguno; caché KV en f16 |
 | 10 | Combinada con el 14B, 20 preguntas | `MODEL=qwen3:14b-q4_K_M ~/atlas-latency/run_combined_b.sh` (etiquetas `B-t4-14b-cmb-base` y `B-t4-14b-cmb`) | ninguno; el script descarga el 4B tras comprobar la caché |
+| 11 | Auditoría que conserva la evidencia, C5, 20 preguntas | `~/atlas-latency/run_audit_b.sh` (etiquetas `B-t4-14b-aud-base`, `B-t4-14b-aud`, `B-t4-aud-base` y `B-t4-aud`) | ninguno; caché KV en f16 |
 
 - **Prueba 2:** sirve el **mismo** cross-encoder (`cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`) en la T4 con un servidor `/rerank` que lo admita, como TEI o Infinity. Así los rankings no cambian. Con otro modelo, por ejemplo un reranker GGUF en `llama-server --reranking`, ya no se compara solo la latencia.
   - `RERANKER_HTTP_SCORES=logit` si el servidor devuelve puntuaciones crudas.
@@ -227,6 +230,7 @@ En B la recuperación es el 66 % del tiempo de research, así que primero va el 
 - **Prueba 7:** se configura en el servidor Windows y se comprueba en `%LOCALAPPDATA%\Ollama\server.log` (`llama_kv_cache: ... K (q8_0)`). Lo explica `docs/OLLAMA_RENDIMIENTO.md` en `perf/ollama-fa-kvq8`. **Al terminar, quita las dos variables y reinicia Ollama**, porque afectan a todo lo que use ese servidor.
 - **Prueba 9:** activa a la vez los tres arreglos del revisor, 1 intento en C4 (`DIRECT_RAG_MAX_ATTEMPTS=1`), el prefijo compartido en C5 (`RESEARCH_SHARED_EVIDENCE_PREFIX=true`) y el reranker por lotes (por defecto en esa rama). En C5 el revisor de citas también decide las reparaciones, así que los arreglos pueden ahorrar llamadas allí; por eso se mide junto y no se suma. Unos 90 minutos.
 - **Prueba 10:** la 9 con el 14B. La caché KV se comprueba con el 4B (es un ajuste del servidor) y luego se descarga, porque el preflight exige que no haya otros modelos cargados. Unas 3 horas.
+- **Prueba 11:** base y variante corren el mismo código (`perf-b/audit-keep-evidence` con los interruptores de la prueba 9); solo cambia `RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY`. Ataca las abstenciones del 14B por la auditoría ([por qué el 4B rinde mejor](RESULTADOS.md#por-qué-el-4b-rinde-mejor-en-c5)). Hay que mirar el respaldo corregido además de la completitud: el riesgo es responder con evidencia floja. La auditoría no es determinista (q005, que el 14B se abstenía el 2026-12-04, se respondió bien en la prueba rápida del 2026-12-07 sin activar el interruptor), así que el efecto se ve en el conjunto, no en una pregunta. Unas 3,5 horas.
 - **Prueba 8:** necesita portar antes `perf/llm-backend-llamacpp` (ver `docs/LLAMA_SERVER.md` en esa rama). En el Mac el n-gram aceptó solo el 8,7 % de los tokens, así que probablemente tampoco rinda en la T4. Pruébalo solo si sobra tiempo. Para ver la aceptación: `curl -s <IP-servidor>:8080/metrics | grep spec_decode`.
 
 ### Informe

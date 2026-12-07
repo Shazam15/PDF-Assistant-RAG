@@ -365,7 +365,7 @@ Con `measure_embeddings.py` se midió cuánto pesan los embeddings antes de prep
 | # | Prueba | Estado |
 |---|---|---|
 | 2 | Reranker en la T4 por HTTP (`perf-b/retrieval-gpu`, `RERANKER_BACKEND=http`) | Sin hacer. Es la que más podría ganar en C5, donde la recuperación es ~2/3 del tiempo. Requiere servir el mismo cross-encoder en el servidor (TEI o Infinity). |
-| 11 | Auditoría que conserva la evidencia: si no marca ningún pasaje relevante, no vaciarla (`_audit_research_coverage`), C5 con el 4B y el 14B | Sin hacer. Cambio de código. Atacaría las abstenciones del 14B ([por qué el 4B rinde mejor](#por-qué-el-4b-rinde-mejor-en-c5)). |
+| 11 | Auditoría que conserva la evidencia: si no marca ningún pasaje relevante, no vaciarla (`RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY`, rama `perf-b/audit-keep-evidence`), C5 con el 14B y el 4B | Preparada (`run_audit_b.sh`), sin correr. Prueba rápida del 2026-12-07 con el 14B en q005: todo arranca y el interruptor llega solo a la variante, pero esa vez la auditoría cubrió las facetas y no llegó a actuar. Ataca las abstenciones del 14B ([por qué el 4B rinde mejor](#por-qué-el-4b-rinde-mejor-en-c5)). |
 | 8 | `llama-server` en la T4 | No portado. En el Mac no aportó velocidad y el n-gram especulativo casi no acertó. |
 
 ## Resultados en A (Mac M1 8 GB), resumen
