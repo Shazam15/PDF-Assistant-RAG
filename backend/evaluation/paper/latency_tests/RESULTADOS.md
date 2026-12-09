@@ -395,7 +395,7 @@ Con `measure_embeddings.py` se midió cuánto pesan los embeddings antes de prep
 | # | Prueba | Estado |
 |---|---|---|
 | 2 | Reranker en la T4 por HTTP (`perf-b/retrieval-gpu`, `RERANKER_BACKEND=http`) | Sin hacer. Es la que más podría ganar en C5, donde la recuperación es ~2/3 del tiempo. Requiere servir el mismo cross-encoder en el servidor (TEI o Infinity). |
-| 11b | Auditoría que conserva solo los mejores pasajes del reranker (3–5) cuando no marca ninguno, en vez de todos | Sin hacer. Siguiente paso tras la [prueba 11](#prueba-11-auditoría-que-conserva-la-evidencia-c5-14b-20-preguntas): rescatar respuestas como q006 sin el ruido que confundió a q020. |
+| 11b | Auditoría que conserva solo los pasajes más centrales cuando no marca ninguno (`RESEARCH_AUDIT_KEEP_TOP_ON_EMPTY=3`, mayor relevancia sumada entre facetas), C5 con el 14B | Preparada (`run_audit_b.sh` con `PREFIX=aud11b VARIANTS=top`; rama `perf-b/audit-keep-evidence`, `83d3648`), sin correr: falta la prueba rápida, el servidor estaba apagado. Busca rescatar respuestas como q006 sin el ruido que confundió a q020 en la [prueba 11](#prueba-11-auditoría-que-conserva-la-evidencia-c5-14b-20-preguntas). |
 | 8 | `llama-server` en la T4 | No portado. En el Mac no aportó velocidad y el n-gram especulativo casi no acertó. |
 
 ## Resultados en A (Mac M1 8 GB), resumen
