@@ -2,7 +2,7 @@
 
 Registro de todas las pruebas de latencia hechas hasta ahora, de lo que se concluye de cada una y de qué conviene activar. Se actualiza con cada prueba nueva. El [diseño del experimento](#diseño-del-experimento) explica cómo se midió y qué límites tiene. Al final hay un [resumen de qué funcionó](#qué-funcionó-y-qué-no).
 
-Última actualización: 2026-12-07.
+Última actualización: 2026-12-09.
 
 ## Cómo leer estas cifras
 
@@ -347,6 +347,36 @@ Los dos modelos van peor en las preguntas que ambos dividen en muchas facetas: s
 
 **Conclusión:** la diferencia en C5 viene sobre todo de las abstenciones del 14B, causadas por cómo ATLAS usa su auditoría, no de que el 14B entienda peor. El resto de la diferencia de completitud es pequeña (0,05–0,17 según el grupo) y repartida, y con una sola repetición puede ser en parte ruido. La prueba siguiente sería conservar la evidencia cuando la auditoría no marca ningún pasaje (un cambio en `_audit_research_coverage`), medido con los dos modelos.
 
+### Prueba 11: auditoría que conserva la evidencia (C5, 14B, 20 preguntas)
+
+Rama `perf-b/audit-keep-evidence` (`2c50b6e` = `perf-b/combined` + `RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY`). Base y variante corren el mismo código con los interruptores de la prueba 9; solo cambia el nuevo interruptor. Etiquetas `B-t4-14b-aud-base` y `B-t4-14b-aud`, 2026-12-07, caché KV en f16, 0 errores. Solo se corrió el 14B. Script: `run_audit_b.sh`; informes en `evidencia_b/informe_B_14b_aud_C5.md` y `evidencia_b/fallos_C5_aud_14b.md`.
+
+| Métrica | base | conserva la evidencia |
+|---|---|---|
+| Latencia mediana | 197,5 s | 226,6 s (+15 %) |
+| Latencia p95 | 282,5 s | 310,2 s (+10 %) |
+| Llamadas LLM / ejecución | 6,55 | 7,25 |
+| Tokens de prompt / ejecución | 15 355 | 18 284 |
+| Tokens generados / ejecución | 1538 | 1756 |
+| Decode (tok/s) | 16,2 | 16,2 |
+| Abstenciones | 3 | **0** |
+| Completitud | 0,625 | **0,725** |
+| Respaldo, criterio corregido | 0,784 | 0,909 |
+| Respaldo, criterio del artículo | 0,626 | 0,670 |
+| Pasajes entregados (media) | 2,9 | 3,8 |
+| Documentos distintos (media) | 1,3 | 1,8 |
+
+- **El interruptor solo actúa en 5 de las 20 preguntas** (q005, q006, q020, q026, q049): las que tuvieron alguna auditoría sin pasajes relevantes. Las otras 15 dan exactamente la misma respuesta, token a token. Dentro de una sesión la corrida es determinista; la variación entre días (q005 se abstuvo el 2026-12-04 y no esta vez) viene de otra parte.
+- **Elimina las 3 abstenciones por la auditoría,** pero las respuestas rescatadas son desiguales. Revisadas a mano contra `reference`:
+  - **q006, correcta y completa:** 974 casos confirmados (86 con signos de alarma, 881 sin ellos, 6 graves) y 3 defunciones.
+  - **q026, abstención disfrazada:** dice que los fragmentos no mencionan la fecha de inauguración. La métrica la cuenta como completa porque cita páginas del documento gold, pero no responde.
+  - **q020, incorrecta:** responde con un margen de reducción del consumo del 30–40 % cuando la referencia es un aumento del 15 % por efecto rebote. Conservar toda la evidencia le trajo 10 pasajes de 6 documentos, varios ajenos a la pregunta (dolarización, canal, sismos), y el modelo contestó a otra cosa con buena apariencia de respaldo.
+- **En las otras dos (q005, q049) la calidad no cambia,** pero tardan 60–150 s más: una auditoría de la primera ronda no marcó pasajes, se conservó la evidencia y la redacción recibió más texto.
+- **La subida del respaldo es en parte mecánica.** Las abstenciones puntúan 0 en respaldo, y las tres rescatadas puntúan 1,00, 1,00 y 0,50. En las 17 preguntas respondidas por las dos el respaldo no cambia. La completitud sube 0,10 (dos preguntas), pero solo una de esas mejoras es una respuesta correcta (q006).
+- **La latencia sube porque responde en vez de abstenerse** y porque la redacción recibe más pasajes (+19 % de tokens de prompt).
+
+**Conclusión:** el diagnóstico se confirma: las abstenciones del 14B venían de la auditoría, y sin ella desaparecen. Pero conservar *toda* la evidencia es un arreglo demasiado tosco: de tres abstenciones rescatadas, una se convierte en respuesta correcta, otra en una abstención con otras palabras y otra en una respuesta incorrecta. Para un asistente de investigación, abstenerse es mejor que contestar mal, así que **no conviene activarlo tal cual**. Lo razonable sería conservar solo los mejores pasajes del reranker (por ejemplo, 3–5) en vez de todos, para rescatar casos como q006 sin meter el ruido que confundió a q020. El 4B no se midió: casi nunca entra en este caso.
+
 ### Embeddings en la Quadro P2200 (medición previa)
 
 Con `measure_embeddings.py` se midió cuánto pesan los embeddings antes de preparar una rama que los sirviera desde la Quadro.
@@ -365,7 +395,7 @@ Con `measure_embeddings.py` se midió cuánto pesan los embeddings antes de prep
 | # | Prueba | Estado |
 |---|---|---|
 | 2 | Reranker en la T4 por HTTP (`perf-b/retrieval-gpu`, `RERANKER_BACKEND=http`) | Sin hacer. Es la que más podría ganar en C5, donde la recuperación es ~2/3 del tiempo. Requiere servir el mismo cross-encoder en el servidor (TEI o Infinity). |
-| 11 | Auditoría que conserva la evidencia: si no marca ningún pasaje relevante, no vaciarla (`RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY`, rama `perf-b/audit-keep-evidence`), C5 con el 14B y el 4B | Preparada (`run_audit_b.sh`), sin correr. Prueba rápida del 2026-12-07 con el 14B en q005: todo arranca y el interruptor llega solo a la variante, pero esa vez la auditoría cubrió las facetas y no llegó a actuar. Ataca las abstenciones del 14B ([por qué el 4B rinde mejor](#por-qué-el-4b-rinde-mejor-en-c5)). |
+| 11b | Auditoría que conserva solo los mejores pasajes del reranker (3–5) cuando no marca ninguno, en vez de todos | Sin hacer. Siguiente paso tras la [prueba 11](#prueba-11-auditoría-que-conserva-la-evidencia-c5-14b-20-preguntas): rescatar respuestas como q006 sin el ruido que confundió a q020. |
 | 8 | `llama-server` en la T4 | No portado. En el Mac no aportó velocidad y el n-gram especulativo casi no acertó. |
 
 ## Resultados en A (Mac M1 8 GB), resumen
@@ -396,6 +426,7 @@ Ollama 0.40.18, 5 preguntas, ramas `perf/*` sobre `d3a9940`. Detalle en `README.
 8. **Los cambios se suman sin estorbarse (prueba 9):** juntos dan C4 −31 % y C5 −9 % con 20 preguntas, el decode igual y el respaldo corregido igual o mejor.
 9. **El 4B es mejor opción que el 14B** salvo en C4 si prima el respaldo ([4B frente a 14B](#4b-frente-a-14b)): 3,3 veces más rápido generando, igual o mejor completitud y menos abstenciones en C5. Con el 14B los cambios también rinden menos (prueba 10): C4 −13 % y C5 −8 %, sin perder calidad. Con un decode de 16 tok/s, cualquier token extra pesa tres veces más, y el 14B ya escribe más corto; ahorrar llamadas sigue funcionando, pero el prefijo compartido no compensa. Para este flujo, el 4B con la rama combinada es la mejor opción en C5; en C4 el 14B solo compensa si importa más el respaldo que el tiempo.
 10. **El 14B pierde en C5 sobre todo por abstenciones, no por entender peor** ([por qué el 4B rinde mejor](#por-qué-el-4b-rinde-mejor-en-c5)): cuando su auditoría no cubre ninguna faceta, ATLAS vacía la evidencia y se abstiene (5 de sus 6 abstenciones con 50 preguntas). El límite de 256 tokens del plan no es la causa: ATLAS repara el JSON cortado y conserva las facetas.
+11. **Vaciar la evidencia era la causa, pero conservarla toda no es el arreglo (prueba 11):** con el 14B desaparecen las 3 abstenciones y la completitud sube de 0,625 a 0,725, pero de las tres respuestas rescatadas solo una es correcta; otra es una abstención con otras palabras y otra es incorrecta, confundida por pasajes ajenos. Las métricas automáticas exageran la mejora: cuentan como completa una respuesta que no responde.
 
 ## Qué funcionó y qué no
 
@@ -415,6 +446,7 @@ Ollama 0.40.18, 5 preguntas, ramas `perf/*` sobre `d3a9940`. Detalle en `README.
 | Embeddings en la Quadro P2200 | segunda instancia de Ollama (no implementado) | ➖ como mucho −0,2–0,6 % | ➖ | ➖ | **No hacer** |
 | `llama-server` (mismo GGUF) | `perf/llm-backend-llamacpp` (no portado a B) | ⏳ en B; ➖ en A (−5 %) | ⏳ en B; ➖ en A | ✅ idénticas en A | No prioritario |
 | Decodificación especulativa n-gram | `llama-server` con n-gram | ⏳ en B; ➖ en A | ❌ en A: aceptación del 8,7 % | ➖ | No prioritario |
+| Auditoría que conserva toda la evidencia | `RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY=true` (`perf-b/audit-keep-evidence`, prueba 11) | ❌ C5 +15 % mediana: responde en vez de abstenerse, con más pasajes | ➖ 16,2 | ⚠️ 0 abstenciones y completitud 0,625 → 0,725, pero de 3 respuestas rescatadas solo 1 es correcta y 1 es incorrecta | **No activar tal cual**; probar a conservar solo los mejores pasajes |
 | Reranker en la T4 por HTTP | `RERANKER_BACKEND=http` (prueba 2) | ⏳ | ➖ (no toca el LLM) | ⏳ mismos rankings si se sirve el mismo modelo | **Siguiente prueba** para C5 |
 
 **En resumen:** para bajar el tiempo sin tocar la calidad, en B se activa el modo de 1 intento con los arreglos del revisor (C4), el prefijo compartido (C5) y el reranker por lotes. Juntos están en `perf-b/combined` y se validaron con 20 preguntas (prueba 9): C4 de 51 a 35 s, C5 de 100 a 92 s. Con el 14B también mejora (C4 de 60 a 52 s, C5 de 182 a 167 s), pero menos, y el 4B sigue siendo más rápido y, en C5, mejor (prueba 10). El servidor se deja como está: flash attention ya activa y la caché KV en f16. Ninguna prueba subió el decode. Para subirlo de verdad haría falta cambiar de modelo o de cuantización de pesos, o pasar a un motor con decodificación especulativa por modelo borrador, y ninguna de esas opciones se ha probado.

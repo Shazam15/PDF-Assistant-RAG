@@ -123,6 +123,15 @@ El 14B ya escribe más corto a la primera, así que el modo de 1 intento ahorra 
 
 **Por qué el 4B rinde mejor en C5:** sobre todo por las abstenciones del 14B. Cuando su auditoría no cubre ninguna faceta, tampoco marca ningún pasaje como relevante, ATLAS vacía la evidencia y la respuesta acaba en abstención (5 de sus 6 abstenciones con 50 preguntas); el 4B, en la misma situación, conserva evidencia. El plan cortado a 256 tokens no es la causa: ATLAS repara el JSON y conserva las facetas. Detalle en [`RESULTADOS.md`](RESULTADOS.md#por-qué-el-4b-rinde-mejor-en-c5).
 
+### Auditoría que conserva la evidencia (prueba 11), 14B, C5, 20 preguntas, 2026-12-07
+
+| Etiqueta | Cambio | Mediana | Abstenciones | Completitud | Respaldo | Veredicto |
+|---|---|---|---|---|---|---|
+| `B-t4-14b-aud-base` | `perf-b/audit-keep-evidence`, interruptores de la prueba 9 | 197,5 s | 3 | 0,625 | 0,784 | referencia |
+| `B-t4-14b-aud` | + `RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY=true` | 226,6 s | **0** | **0,725** | 0,909 | ⚠️ sin abstenciones, pero de 3 respuestas rescatadas solo 1 es correcta |
+
+Solo cambian 5 de las 20 preguntas; las demás son idénticas token a token. De las tres abstenciones rescatadas, q006 queda correcta, q026 dice que la evidencia no menciona la fecha (la métrica la cuenta como completa) y q020 responde mal, confundida por pasajes de otros documentos. No conviene activarlo tal cual; la siguiente idea es conservar solo los mejores pasajes del reranker. Detalle en [`RESULTADOS.md`](RESULTADOS.md#prueba-11-auditoría-que-conserva-la-evidencia-c5-14b-20-preguntas).
+
 ### Embeddings en la Quadro P2200
 
 Medido con `measure_embeddings.py` antes de preparar una rama: un `embed_query` tarda 81 ms en la T4 y suma el 0,2 % de la latencia en C4 y el 0,6 % en C5. Moverlos a la Quadro no aporta; no se creó la rama.
