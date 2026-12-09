@@ -1,6 +1,6 @@
 # Resultados de las pruebas de latencia
 
-Registro de todas las pruebas de latencia hechas hasta ahora, de lo que se concluye de cada una y de qué conviene activar. Se actualiza con cada prueba nueva. El [diseño del experimento](#diseño-del-experimento) explica cómo se midió y qué límites tiene. Al final hay un [resumen de qué funcionó](#qué-funcionó-y-qué-no).
+Registro de todas las pruebas de latencia hechas hasta ahora, de lo que se concluye de cada una y de qué conviene activar. Se actualiza con cada prueba nueva. El [diseño del experimento](#diseño-del-experimento) explica cómo se midió y qué límites tiene. Al final hay un [resumen de qué funcionó](#qué-funcionó-y-qué-no). La síntesis de todo, con los cambios al agente que se derivan, está en [`RESUMEN.md`](RESUMEN.md).
 
 Última actualización: 2026-12-09.
 

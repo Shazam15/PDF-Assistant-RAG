@@ -2,7 +2,7 @@
 
 Pruebas rápidas de las ramas `perf/*` (configuración A, Mac) y `perf-b/*` (configuración B, Zorin + T4). Cada prueba corre la ablación de siempre (`03_run_ablation.py`) sobre 5 preguntas (cribado) o 20 (validación), una repetición, con etiquetas nuevas. Los resultados del paper (`A-mac`, `B-t4*`) no se tocan.
 
-Resultados: [configuración A](#resultados-en-la-configuración-a-mac-m1-8-gb-2026-12-0203), [configuración B](#resultados-en-la-configuración-b-zorin--tesla-t4-2026-12-0304) y, con todo el detalle, el [diseño del experimento](RESULTADOS.md#diseño-del-experimento), las conclusiones y la tabla de qué funcionó, [`RESULTADOS.md`](RESULTADOS.md).
+Resultados: [configuración A](#resultados-en-la-configuración-a-mac-m1-8-gb-2026-12-0203), [configuración B](#resultados-en-la-configuración-b-zorin--tesla-t4-2026-12-0304) y, con todo el detalle, el [diseño del experimento](RESULTADOS.md#diseño-del-experimento), las conclusiones y la tabla de qué funcionó, [`RESULTADOS.md`](RESULTADOS.md). Para una visión de conjunto, con las cifras clave, las conclusiones y los cambios al agente que se derivan, empieza por [`RESUMEN.md`](RESUMEN.md).
 
 | Archivo | Qué es |
 |---|---|
@@ -11,6 +11,7 @@ Resultados: [configuración A](#resultados-en-la-configuración-a-mac-m1-8-gb-20
 | `preflight_b.sh` | Comprobación previa de la configuración B: Ollama, modelos, VRAM, dimensión de embeddings, índice y ramas. No cambia nada. |
 | `run_all_b.sh` | Corre `preflight_b.sh` y luego, en orden, las pruebas de B con el 4B que no cambian el servidor; al final, el informe. |
 | `evidencia_mac/` | Resultados brutos de la configuración A (`runs.jsonl`, `run_meta.json`, `env.txt` con las variables usadas) e informes `informe_C4.md` / `informe_C5.md`. |
+| **`RESUMEN.md`** | **Síntesis de todas las pruebas: cifras clave, conclusiones y cambios al agente que se derivan.** |
 | **`RESULTADOS.md`** | **Todos los resultados (A y B), diseño del experimento, conclusiones y tabla de qué funcionó.** Se actualiza con cada prueba. |
 | `subset20.jsonl` | Las 20 preguntas de validación (igual que `../latency_subset.jsonl`). |
 | `run_val20_b.sh` | Validación con 20 preguntas en C4: base, arreglos del revisor y arreglos + 1 intento. |
