@@ -247,6 +247,11 @@ class Settings(BaseSettings):
     # audit's error fallback already does; verify and repair still prune what
     # the evidence does not support.
     RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY: bool = False
+    # Finer version of the above: when the audit names no excerpt and covers no
+    # facet, keep only the N most central excerpts (highest summed relevance
+    # across facets) instead of none or all. 0 = off. Takes precedence over
+    # RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY.
+    RESEARCH_AUDIT_KEEP_TOP_ON_EMPTY: int = Field(default=0, ge=0, le=24)
     # ── Vision / Image captioning ─────────────────────
     VISION_PROVIDER: str | None = None  # e.g. 'openai'
     VISION_MODEL: str | None = None

@@ -1916,6 +1916,21 @@ def _bounded_audit_evidence(evidence: List[Dict[str, Any]], max_chars: int) -> s
     return "\n\n".join(parts)
 
 
+def _central_evidence_indices(evidence: List[Dict[str, Any]], limit: int) -> List[int]:
+    """Indices of the excerpts most relevant across facets, in their original order.
+
+    A facet's best excerpt scores 1.0 (relative reranker score), so many excerpts
+    tie on ``score``; summing per-facet scores favours those central to several
+    facets over the top hit of a single tangential facet."""
+    def centrality(index: int) -> tuple:
+        item = evidence[index]
+        facet_scores = item.get("facet_scores") or {}
+        total = sum(float(v) for v in facet_scores.values()) if facet_scores else float(item.get("score") or 0)
+        return (-total, -float(item.get("score") or 0), index)
+
+    return sorted(sorted(range(len(evidence)), key=centrality)[:limit])
+
+
 def _audit_research_coverage(brief: ResearchBrief, evidence: List[Dict[str, Any]]) -> Dict[str, List[str]]:
     """Let the model judge evidence sufficiency; facet text is never treated as evidence."""
     if not evidence:
@@ -1956,20 +1971,25 @@ def _audit_research_coverage(brief: ResearchBrief, evidence: List[Dict[str, Any]
             for index in audit.relevant_evidence_indices
             if 1 <= index <= len(evidence)
         ]
+        # None keeps all evidence. An audit that supports facets but names no
+        # excerpt is inconsistent, so it keeps everything. One that names nothing
+        # and covers nothing leaves the draft without evidence unless a switch
+        # keeps the most central excerpts or all of them.
+        if relevant_indices:
+            kept: Optional[List[int]] = relevant_indices
+        elif supported_indices:
+            kept = None
+        elif settings.RESEARCH_AUDIT_KEEP_TOP_ON_EMPTY > 0:
+            kept = _central_evidence_indices(evidence, settings.RESEARCH_AUDIT_KEEP_TOP_ON_EMPTY)
+        elif settings.RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY:
+            kept = None
+        else:
+            kept = []
         return {
             "supported": [brief.facets[index - 1] for index in sorted(supported_indices)],
             "missing": [brief.facets[index - 1] for index in sorted(missing_indices - supported_indices)],
             "conflicts": audit.conflicts[:8],
-            # An audit that supports facets but names no excerpt is inconsistent;
-            # None keeps all evidence instead of discarding it. With
-            # RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY an audit that names no excerpt
-            # at all also keeps it, instead of leaving the draft without evidence.
-            "relevant_indices": (
-                relevant_indices
-                if relevant_indices
-                or (not supported_indices and not settings.RESEARCH_AUDIT_KEEP_EVIDENCE_ON_EMPTY)
-                else None
-            ),
+            "relevant_indices": kept,
         }
     except Exception as exc:
         logger.warning("Semantic evidence audit failed; using retrieval provenance: %s", exc)
