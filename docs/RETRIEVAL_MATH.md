@@ -80,7 +80,7 @@ La colección se crea con metadato `"hnsw:space": "cosine"`. Chroma devuelve una
 
 ### 2.4 Shortlist de perfiles documentales
 
-Antes de recuperar chunks, `query_document_profiles` reduce el corpus a los documentos semánticamente relevantes comparando el embedding de la pregunta contra el embedding del *perfil* de cada documento (resumen + metodología + hallazgos). En PostgreSQL usa el mismo operador `<=>`; en SQLite, `vectorstore.py` calcula el coseno a mano:
+Antes de recuperar chunks (solo cuando hay facetas y ningún documento seleccionado, es decir, en `research_rag`), `query_document_profiles` reduce el corpus a los **20** documentos semánticamente más relevantes comparando el embedding de la pregunta contra el embedding del *perfil* de cada documento (resumen + metodología + hallazgos). En PostgreSQL usa el mismo operador `<=>`; en SQLite, `vectorstore.py` calcula el coseno a mano:
 
 ```python
 dot = sum(a*b for a, b in zip(vector, query_embedding))
@@ -97,8 +97,8 @@ Existen **tres** implementaciones léxicas según el backend activo:
 
 | Backend | Motor | Fórmula de ranking |
 | --- | --- | --- |
-| PostgreSQL | `tsvector`/`tsquery` | `ts_rank_cd(to_tsvector('simple', search_text), websearch_to_tsquery('simple', query))` — ranking por densidad de cobertura (*cover density*) de Postgres, con `to_tsvector('simple', ...)` para no aplicar stemming dependiente de idioma |
-| SQLite (backend relacional) | FTS5 | `-bm25(document_chunks_fts)` — SQLite implementa BM25 internamente; el signo se invierte porque `bm25()` devuelve puntuaciones donde *menor es mejor* |
+| PostgreSQL | `tsvector`/`tsquery` | `ts_rank_cd(to_tsvector('simple', COALESCE(search_text, text)), to_tsquery('simple', t1 \| t2 \| …))` — ranking por densidad de cobertura (*cover density*) de Postgres, con el diccionario `'simple'` para no aplicar stemming dependiente de idioma; los términos se unen con OR (ver §3.1) |
+| SQLite (backend relacional) | FTS5 | `-bm25(document_chunks_fts)` sobre `"t1" OR "t2" OR …` — SQLite implementa BM25 internamente; el signo se invierte porque `bm25()` devuelve puntuaciones donde *menor es mejor* |
 | SQLite (fallback legado) | `rank_bm25.BM25Okapi` | BM25 clásico de Okapi sobre un corpus tokenizado con `re.findall(r'\w+', text.lower())` |
 
 BM25 Okapi, para completar la referencia matemática (fórmula estándar que implementa `rank_bm25`):
@@ -110,6 +110,20 @@ score(D, Q) = Σ_{t∈Q} IDF(t) · (f(t,D)·(k1+1)) / (f(t,D) + k1·(1 - b + b·
 donde `f(t,D)` es la frecuencia del término en el documento, `|D|` su longitud, `avgdl` la longitud promedio del corpus, y `k1`, `b` las constantes de suavizado por defecto de `rank_bm25` (`k1=1.5`, `b=0.75`).
 
 `query_lexical_chunks` es la ruta usada por la recuperación híbrida en producción (Postgres/SQLite-FTS); `bm25.py` sólo actúa como índice legado por documento, reconstruible desde los chunks guardados.
+
+En ambos backends el texto indexado es `search_text` = nombre de archivo + sección (+ «Table N» en tablas) + texto del chunk (`_chunk_payload`), así que el nombre del archivo y el título de la sección también se pueden encontrar.
+
+### 3.1 Construcción de la consulta léxica
+
+La pregunta en lenguaje natural no se pasa tal cual al motor: se convierte en una disyunción de términos.
+
+- **PostgreSQL** (`_postgres_tsquery`): extrae palabras con `[^\W_]+`, las pasa a minúsculas (`casefold`), descarta las palabras vacías de `_LEXICAL_STOPWORDS` (artículos, preposiciones y pronombres interrogativos en español e inglés) y los duplicados, y une hasta 64 términos con `|` (OR) para `to_tsquery`. Si no queda ningún término, la búsqueda léxica devuelve una lista vacía.
+- **SQLite FTS5** (`_sqlite_fts_query`): extrae palabras con `\w+`, descarta duplicados sin distinguir mayúsculas, entrecomilla cada término (para que la puntuación no rompa la sintaxis de FTS5) y une hasta 64 con `OR`. No quita palabras vacías.
+
+Las dos decisiones tienen motivo:
+
+- **OR en lugar de AND.** `websearch_to_tsquery`, que se usaba antes en PostgreSQL, exige que aparezcan *todas* las palabras de la pregunta; con preguntas en lenguaje natural casi ningún chunk las contiene todas y el canal léxico no devolvía nada.
+- **Palabras vacías solo en PostgreSQL.** `ts_rank_cd` no tiene término IDF: un término frecuente pesa lo mismo que uno raro. Con OR, «de» o «the» coincidirían con casi todos los chunks y dominarían el ranking. BM25 de FTS5 sí tiene IDF, que ya reduce el peso de esas palabras.
 
 ## 4. Fusión híbrida: Reciprocal Rank Fusion
 
@@ -125,7 +139,18 @@ RRF(d) = Σ_i  w_i / (k + rank_i(d))
 - `k = RRF_K = 60` (constante estándar de RRF, suaviza el efecto de las primeras posiciones).
 - `w = [0.6, 0.4]` — el ranking denso pesa 1.5× más que el léxico (`retrieve()`, línea 410).
 
-La fusión se ejecuta **una vez por faceta** (pregunta atómica), sobre hasta `candidate_top_k` candidatos por canal (≥50 cuando hay facetas, si no `max(top_k, TOP_K_RETRIEVAL)`).
+La fusión se ejecuta **una vez por faceta** (pregunta atómica, como máximo `MAX_QUERY_VARIANTS = 8` tras quitar duplicados), sobre hasta `candidate_top_k` candidatos por canal: `max(50, TOP_K_RETRIEVAL)` cuando hay facetas, si no `max(top_k, TOP_K_RETRIEVAL)`. Solo los primeros `MAX_FACET_CANDIDATES = 40` de la lista fusionada pasan al reranker.
+
+Ejemplo con `k = 60` y pesos `0.6 / 0.4`:
+
+| Candidato | Cálculo | RRF |
+| --- | --- | --- |
+| 1.º denso y 5.º léxico | 0.6/61 + 0.4/65 | 0.01599 (máximo posible: 1/61 = 0.01639) |
+| 20.º en ambos | 0.6/80 + 0.4/80 | 0.01250 |
+| 1.º solo denso | 0.6/61 | 0.00984 |
+| 1.º solo léxico | 0.4/61 | 0.00656 |
+
+Aparecer en los dos canales, aunque sea en posiciones bajas, pesa más que encabezar solo uno.
 
 ## 5. Reranking
 
@@ -133,7 +158,7 @@ La fusión se ejecuta **una vez por faceta** (pregunta atómica), sobre hasta `c
 
 ### 5.1 Logits crudos, no probabilidades
 
-El cross-encoder (`RERANKER_MODEL`, por defecto `Qwen/Qwen3-Reranker-0.6B` o `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1`) se invoca con `activation_fn=nn.Identity()` para obtener el logit crudo de cada par `(query, passage)`, evitando que `CrossEncoder` aplique su propia sigmoide interna (lo que calibraría el puntaje dos veces). Los candidatos se ordenan por logit descendente **dentro de una misma consulta**; el logit de una consulta no es comparable con el de otra, así que nunca se aplica un umbral global de probabilidad.
+El cross-encoder (`RERANKER_MODEL`: `cross-encoder/mmarco-mMiniLMv2-L12-H384-v1` por defecto y en los perfiles `local_balanced` y `lan_client`; `Qwen/Qwen3-Reranker-0.6B` en `research_gpu`, `wsl_t4` y `ubuntu_t4`) recibe pares `(consulta, "archivo\nsección\ntexto")` y se invoca con `activation_fn=nn.Identity()` para obtener el logit crudo de cada par `(query, passage)`, evitando que `CrossEncoder` aplique su propia sigmoide interna (lo que calibraría el puntaje dos veces). Los candidatos se ordenan por logit descendente **dentro de una misma consulta**; el logit de una consulta no es comparable con el de otra, así que nunca se aplica un umbral global de probabilidad.
 
 ### 5.2 De logit a `relevance_score`
 
@@ -144,7 +169,9 @@ rerank_rank  = posición 1-indexada tras ordenar por logit
 relevance_score = 1 / rerank_rank
 ```
 
-Es decir, la puntuación que alimenta la selección final **no es el logit** sino el recíproco del rango post-rerank (una segunda fusión por posición, análoga a RRF con `k=0`). Esto hace que la escala de `relevance_score` sea comparable entre facetas distintas (siempre en `(0, 1]`), a costa de perder la magnitud relativa que sí tenía el logit.
+Es decir, la puntuación que alimenta la selección final **no es el logit** sino el recíproco del rango post-rerank (una segunda fusión por posición, análoga a RRF con `k=0`). Esto hace que la escala de `relevance_score` sea comparable entre facetas distintas (siempre en `(0, 1]`), a costa de perder la magnitud relativa que sí tenía el logit. Una consecuencia práctica: el mejor candidato de *cada* faceta vale 1.0, así que en la evidencia final son frecuentes los empates en 1.0.
+
+Si no hay reranker disponible, se asigna la misma puntuación sobre el orden RRF: `relevance_score = 1 / rank_RRF`.
 
 ### 5.3 Selección del clúster líder (`_relative_rerank_selection`)
 
@@ -159,11 +186,29 @@ significant = max(0.25, median_gap * 3.0)
 # corta en el primer índice ≥ 3 cuyo gap ≥ significant
 ```
 
-Requiere al menos 4 candidatos con `rerank_score`; si no, devuelve la lista completa sin recortar. El umbral `significant` se adapta a la dispersión típica de esa consulta (3× la mediana de los saltos) con un piso absoluto de `0.25` para evitar cortes espurios cuando todos los gaps son minúsculos.
+Requiere al menos 4 candidatos con `rerank_score`; si no, devuelve la lista completa sin recortar. Como el corte exige `índice ≥ 3`, siempre se conservan al menos 3 candidatos. El umbral `significant` se adapta a la dispersión típica de esa consulta (3× la mediana de los saltos) con un piso absoluto de `0.25` para evitar cortes espurios cuando todos los gaps son minúsculos.
+
+Ejemplo: logits `[8.1, 7.9, 7.5, 7.3, 4.0, 3.8]` → saltos `[0.2, 0.4, 0.2, 3.3, 0.2]` → mediana 0.2 → `significant = max(0.25, 0.6) = 0.6` → el salto 4 (3.3) lo supera → se conservan los 4 primeros.
 
 ## 6. Selección final: cobertura de facetas
 
-`backend/app/rag/retriever.py:275-326` (`_select_facet_evidence`)
+`backend/app/rag/retriever.py:275-326` (`_select_facet_evidence`) y `retrieve()`, líneas 431-447
+
+### 6.1 Unión de la evidencia entre facetas
+
+Cada faceta produce su propio grupo líder (§5.3). Un mismo chunk puede aparecer en varias facetas; `retrieve()` lo guarda una sola vez y acumula:
+
+- `facet_ids`: las facetas que lo recuperaron;
+- `facet_scores[F]`: su `relevance_score` en cada faceta `F`, redondeado a 4 decimales;
+- `facet_queries[F]`: la consulta de esa faceta.
+
+Su puntuación general es la **máxima** entre facetas:
+
+```
+score(d) = relevance_score(d) = max_F relevance_score_F(d)
+```
+
+### 6.2 Cobertura
 
 Una vez fusionada la evidencia de todas las facetas, la selección final es una heurística tipo *cobertura de conjuntos* (greedy set cover), no un simple top-k por puntaje:
 
@@ -171,6 +216,8 @@ Una vez fusionada la evidencia de todas las facetas, la selección final es una 
 2. Mientras existan facetas sin cubrir y queden cupos (`top_k`): elige, entre los candidatos que cubren al menos una faceta pendiente y no superan `MAX_CHUNKS_PER_DOCUMENT = 3` chunks de su documento, el que (a) provenga de un documento aún no representado, (b) cubra más facetas nuevas, (c) tenga mayor `relevance_score` — en ese orden de prioridad (tupla de comparación).
 3. Marca sus facetas como cubiertas y repite.
 4. Si sobran cupos tras cubrir todas las facetas, rellena por `relevance_score` puro, respetando el límite de 3 chunks por documento.
+
+El número de cupos es `min(top_k, TOP_K_RERANK)`. A cada chunk elegido se le asigna `score = round(relevance_score, 4)` y `confidence = round(relevance_score × 100, 1)`, y se le quita el logit crudo (`rerank_score`).
 
 No existe una cuota mínima artificial de documentos: si una sola fuente cubre todas las facetas mejor que cualquier alternativa, el sistema no fuerza diversidad adicional.
 
